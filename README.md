@@ -1,8 +1,8 @@
 # Mermaid Viewer — Pele & Mermaid
 
 Live previews for `.mmd` and `.mermaid` files, in your browser or beside your
-VS Code editor. Includes pan and zoom, themes, local exports, and an interface
-in English, Italian, French, German, and Spanish.
+VS Code editor. Includes pan and zoom, visual flowchart editing, themes, local
+exports, and an interface in English, Italian, French, German, and Spanish.
 
 ## Interface preview
 
@@ -153,16 +153,69 @@ are disabled.
 | `+`, `−` | Zoom |
 | `0`, percentage button | Center at 100% |
 | `F`, double click, Fit and center | Fit to the viewport |
+| `E`, pencil button | Toggle edit mode (flowcharts) |
 | Cmd/Ctrl + O | Open a file (browser only) |
 
 Empty source clears the preview. A rendering error keeps the last valid diagram
 and displays the error as text. Source length is limited to 50,000 characters.
 
+## Visual editing (flowcharts)
+
+Mermaid stores no coordinates: Dagre, ELK and Pele recompute the layout on every
+render. Visual editing therefore does not move nodes freely. Each action in the
+preview becomes a minimal patch of the source, and the new layout follows.
+
+Turn on **Edit diagram** (pencil button, or `E`) in the toolbar. Dragging the
+background still pans; with edit mode off, the preview behaves as before.
+
+| Action | Result in the source |
+|---|---|
+| Double click a node | Edit its label inline (`A[Label]`, keeping quotes or Markdown backticks) |
+| Double click an edge | Add, change or remove its label (`-->\|label\|` or `-- label -->`) |
+| Select a node | **Add connected node**, **Shape** (14 delimiter shapes), **Delete node** with its edges |
+| Shift-click two nodes | **Connect** them with `A --> B` |
+| Select an edge | **Reverse** or **Delete** it |
+| `Enter` / `F2`, `Delete`, `Esc` | Edit label, delete, clear selection |
+| Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z | Undo and redo |
+
+Patches only replace the affected statement, plus any `class`, `style`, `click`
+or `linkStyle` lines that reference it: comments, `%%{init}%%` directives,
+frontmatter and the rest of the formatting are preserved. `linkStyle` indices are
+renumbered when edges are added or removed. New nodes get the first free id
+(`N1`, `N2`…) and stay in the subgraph of the selected node; edges between nodes
+in different subgraphs are added at the root level, so subgraph membership does
+not change. Both engines are supported: Pele and Mermaid expose node and edge ids
+in the SVG, and the parser assigns edge ids (`L_A_B_0`, or `e1@-->`) the same way.
+
+- **VS Code**: the preview sends the patch to the extension, which applies a
+  `WorkspaceEdit` only if the document version is unchanged. The file stays
+  unsaved; Undo and Redo in the preview run the editor's own commands, so
+  `Cmd/Ctrl+Z` in the file undoes the same steps.
+- **Browser app**: only files opened with **Open…** or a path can be edited.
+  `POST /api/save` accepts same-origin JSON requests on `127.0.0.1`/`localhost`,
+  writes only `.mmd`/`.mermaid` files inside the allowed roots (real paths are
+  checked), refuses the write if the file on disk differs from the text the patch
+  was computed from, and replaces the file atomically through a temporary file
+  in the same folder. Undo and redo use a local history with the same checks.
+  Dropped files stay read-only.
+
+Limits: only `flowchart`/`graph` diagrams are editable; other types show a
+read-only message. Editing pauses when the source uses syntax the parser does
+not recognize (for example a trailing `%%` comment, which Mermaid rejects too),
+and shows the line. Nodes defined with `@{ … }` metadata and edges inside
+`A & B --> C & D` groups that cannot be split cleanly must be edited in the
+source. Node positions, edge routes and subgraph layout cannot be set by hand.
+
+The patch module (`public/editing/`) is plain JavaScript with no DOM, VS Code or
+Bun dependency, so other hosts can reuse it: `describeFlowchart(text)` returns
+nodes and edges, and `applyOperation(text, { type, … })` returns the edits and
+the new text.
+
 ## Development and verification
 
 ```bash
 bun install --frozen-lockfile
-bun run test                # renderers, watcher, server, grammar, localization and Mermaid fixtures
+bun run test                # renderers, watcher, server, grammar, localization, editing patches and Mermaid fixtures
 bun run test:extension      # tests in the installed VS Code Extension Host
 bun run check:vendor        # verify vendored assets against installed packages
 bun run package:extension   # verify assets and create artifacts/mermaid-viewer.vsix
@@ -174,9 +227,11 @@ profile and do not install the extension into your personal profile. Press F5 in
 the repository to try it in an Extension Development Host.
 
 `tests/browser.js` is an asynchronous expression you can run in the viewer's
-console. It checks lazy rendering, responsive/fixed modes, updates, and SVG/PNG/PDF
-exports in an iframe with CSP and messaging equivalent to the webview. Extension
-Host tests cover activation, side previews, unsaved edits, panel reuse, and disposal.
+console. It checks lazy rendering, responsive/fixed modes, updates, visual editing messages,
+and SVG/PNG/PDF exports in an iframe with CSP and messaging equivalent to the
+webview. Extension Host tests cover activation, side previews, unsaved edits,
+visual edits with native undo/redo, panel reuse, and disposal. `tests/editing.test.js`
+checks every patch against Mermaid's own parser and Pele's SVG ids.
 
 ```bash
 node test.mjs path/to/folder # Mermaid regression checks on your own files
@@ -186,7 +241,9 @@ bun run vendor              # regenerate local assets from lockfile versions
 The frontend is plain JavaScript. `public/app.js` coordinates the UI;
 `viewport.js` owns pan, zoom and resize behavior; `file-browser.js` owns browser
 file access; `exporter.js` captures immutable export inputs; `preferences.js`
-validates persisted settings. `async.js` coalesces superseded preview requests
+validates persisted settings. `visual-editor.js` owns edit mode, selection and
+the inline label editor; `editing/flowchart.js` reads flowchart sources with text
+ranges and `editing/patch.js` turns operations into minimal edits. `async.js` coalesces superseded preview requests
 and shares retryable library loads. `public/renderers.js` isolates the engines and
 serializes Mermaid, whose configuration is global. Outdated render results are
 ignored. `public/i18n.js` handles locale selection and explicit `data-i18n` bindings;
@@ -196,7 +253,8 @@ use `package.nls*.json`, and host messages use `extension/locales.json`.
 `watch-file.ts` shares one poller per path across tabs and one native watcher per directory. It watches the directory
 to handle atomic saves and compares contents every 500 ms, including on network
 filesystems. `extension/extension.cjs` registers commands; `panel-registry.cjs` prevents duplicate
-concurrent previews, `preview-panel.cjs` owns panel subscriptions, and
+concurrent previews, `preview-panel.cjs` owns panel subscriptions, `document-edits.cjs`
+applies preview patches as versioned `WorkspaceEdit`s, and
 `webview-html.cjs` constructs the host HTML. The extension hosts the same frontend using local resources,
 CSP, and message transport instead of HTTP/SSE.
 
