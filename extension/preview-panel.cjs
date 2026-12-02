@@ -2,6 +2,7 @@ const { readFile } = require('node:fs/promises');
 const { basename } = require('node:path');
 const { randomBytes } = require('node:crypto');
 const { buildWebviewHTML } = require('./webview-html.cjs');
+const { applyDocumentEdits, runDocumentHistory } = require('./document-edits.cjs');
 
 const EXPORT_TYPES = new Set(['svg', 'png', 'pdf']);
 const MAX_EXPORT_BASE64 = 64_000_000;
@@ -22,13 +23,27 @@ async function createPreviewPanel(vscode, context, uri, strings, language) {
     if (disposed) return;
     const config = vscode.workspace.getConfiguration('mermaidViewer', uri);
     void panel.webview.postMessage({
-      type: 'document', text: document.getText(), name: basename(document.uri.path),
+      type: 'document', text: document.getText(), version: document.version, name: basename(document.uri.path),
       settings: { engine: config.get('engine'), responsive: config.get('responsive') },
     });
   };
   const listeners = [
     panel.webview.onDidReceiveMessage(async message => {
       if (message?.type === 'ready') send();
+      if (message?.type === 'edit') {
+        let result;
+        try { result = await applyDocumentEdits(vscode, document, message); } catch (error) { result = { ok: false, code: 'rejected', error: error.message }; }
+        if (disposed) return;
+        // Prima la risposta, poi il testo aggiornato: l'anteprima conserva la selezione.
+        await panel.webview.postMessage({ type: 'editResult', id: message.id, ...result });
+        clearTimeout(timer);
+        send();
+        return;
+      }
+      if (message?.type === 'undo' || message?.type === 'redo') {
+        try { await runDocumentHistory(vscode, document, message.type, panel); } catch (error) { vscode.window.showErrorMessage(`${strings.editError}: ${error.message}`); }
+        return;
+      }
       if (message?.type !== 'export' || !EXPORT_TYPES.has(message.ext) ||
           typeof message.data !== 'string' || message.data.length > MAX_EXPORT_BASE64) return;
       try {

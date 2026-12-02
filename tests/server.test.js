@@ -25,5 +25,22 @@ test('server serves local diagrams and rejects unsafe paths and origins', async 
     await symlink('/etc', join(dir, 'outside'));
     expect((await fetch(base + '/api/browse?path=' + encodeURIComponent(join(dir, 'outside')))).status).toBe(404);
     expect((await fetch(base + '/%2e%2e%2fpackage.json')).status).toBe(403);
+
+    const diagram = join(dir, 'edit.mmd');
+    await Bun.write(diagram, 'flowchart TD\n A-->B');
+    const save = (body, headers = {}) => fetch(base + '/api/save', {
+      method: 'POST', body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', Origin: base, ...headers },
+    });
+    const edit = { path: diagram, text: 'flowchart TD\n A[Start]-->B', expected: 'flowchart TD\n A-->B' };
+    expect((await save(edit, { Origin: 'https://example.com' })).status).toBe(403);
+    expect((await fetch(base + '/api/save', { method: 'POST', body: JSON.stringify(edit) })).status).toBe(403);
+    expect((await save(edit, { 'Content-Type': 'text/plain' })).status).toBe(415);
+    expect((await save({ ...edit, path: '/etc/passwd' })).status).toBe(404);
+    expect((await save({ path: diagram })).status).toBe(400);
+    expect((await save(edit)).status).toBe(200);
+    expect(await Bun.file(diagram).text()).toBe(edit.text);
+    expect((await save(edit)).status).toBe(409);
+    expect((await fetch(base + '/api/save', { method: 'PUT', headers: { Origin: base } })).status).toBe(405);
   } finally { process.kill(); await process.exited; await rm(dir, { recursive: true, force: true }); }
 }, 10000);

@@ -20,6 +20,9 @@ export function createExporter({ canvas, vscode, getSettings, toast, render = re
     const w = vb.width || el.clientWidth;
     const h = vb.height || el.clientHeight;
     const clone = el.cloneNode(true);
+    // Editing helpers never reach exported files.
+    clone.querySelectorAll('.mv-hit').forEach(node => node.remove());
+    clone.querySelectorAll('.mv-selected').forEach(node => node.classList.remove('mv-selected'));
     clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
     clone.setAttribute('width', w);

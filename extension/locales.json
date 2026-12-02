@@ -4,34 +4,39 @@
     "select": "Select a .mmd or .mermaid file.",
     "preview": "Preview",
     "exportError": "Export failed",
-    "previewError": "Preview unavailable"
+    "previewError": "Preview unavailable",
+    "editError": "Edit failed"
   },
   "it": {
     "open": "Apri un file .mmd o .mermaid.",
     "select": "Seleziona un file .mmd o .mermaid.",
     "preview": "Anteprima",
     "exportError": "Esportazione non riuscita",
-    "previewError": "Anteprima non disponibile"
+    "previewError": "Anteprima non disponibile",
+    "editError": "Modifica non riuscita"
   },
   "fr": {
     "open": "Ouvrez un fichier .mmd ou .mermaid.",
     "select": "Sélectionnez un fichier .mmd ou .mermaid.",
     "preview": "Aperçu",
     "exportError": "Échec de l’export",
-    "previewError": "Aperçu indisponible"
+    "previewError": "Aperçu indisponible",
+    "editError": "Échec de la modification"
   },
   "de": {
     "open": "Öffne eine .mmd- oder .mermaid-Datei.",
     "select": "Wähle eine .mmd- oder .mermaid-Datei aus.",
     "preview": "Vorschau",
     "exportError": "Export fehlgeschlagen",
-    "previewError": "Vorschau nicht verfügbar"
+    "previewError": "Vorschau nicht verfügbar",
+    "editError": "Bearbeitung fehlgeschlagen"
   },
   "es": {
     "open": "Abre un archivo .mmd o .mermaid.",
     "select": "Selecciona un archivo .mmd o .mermaid.",
     "preview": "Vista previa",
     "exportError": "Error al exportar",
-    "previewError": "Vista previa no disponible"
+    "previewError": "Vista previa no disponible",
+    "editError": "Error al editar"
   }
 }

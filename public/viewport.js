@@ -1,5 +1,5 @@
 /** Pan, zoom and resize behavior shared by browser and VS Code. */
-export function createViewport({ stage, canvas, zoomLabel, getSettings, onResize }) {
+export function createViewport({ stage, canvas, zoomLabel, getSettings, onResize, isInteractive = () => false }) {
   let view = { x: 0, y: 0, k: 1 };
   let framing = 'fit';
   const GRID = 24;
@@ -85,7 +85,8 @@ export function createViewport({ stage, canvas, zoomLabel, getSettings, onResize
 
   let drag = null;
   stage.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
+    // In modalità Modifica nodi, archi e controlli ricevono il clic invece del pan.
+    if (e.button !== 0 || isInteractive(e)) return;
     drag = { px: e.clientX, py: e.clientY, x: view.x, y: view.y };
     stage.setPointerCapture(e.pointerId);
     stage.classList.add('panning');
@@ -100,7 +101,7 @@ export function createViewport({ stage, canvas, zoomLabel, getSettings, onResize
   const endDrag = () => { drag = null; stage.classList.remove('panning'); };
   stage.addEventListener('pointerup', endDrag);
   stage.addEventListener('pointercancel', endDrag);
-  stage.addEventListener('dblclick', () => fit());
+  stage.addEventListener('dblclick', (e) => { if (!isInteractive(e)) fit(); });
 
   let resizeTimer;
   let stageWidth = stage.clientWidth, stageHeight = stage.clientHeight;

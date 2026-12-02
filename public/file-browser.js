@@ -1,11 +1,14 @@
 import { t } from './i18n.js';
 
-export function createFileBrowser({ stage, storage, setSource, getSource, setLive, errBox }) {
+export function createFileBrowser({ stage, storage, setSource, getSource, setLive, errBox, onWritableChange = () => {} }) {
   const $ = selector => document.querySelector(selector);
   /** Modalità 1: il server conosce il path e ci manda gli aggiornamenti via SSE.
    *  È la strada buona — funziona su ogni browser e su share di rete. */
   let stream = null;
   let handleTimer;
+  /** Solo i file aperti tramite il server hanno un percorso su cui scrivere. */
+  let writablePath = null;
+  function setWritable(path) { writablePath = path; onWritableChange(Boolean(path)); }
   let watchGeneration = 0;
   function stopWatching() {
     watchGeneration++;
@@ -36,6 +39,7 @@ export function createFileBrowser({ stage, storage, setSource, getSource, setLiv
     if (sequence !== openSequence) return;
     if (d.error) throw new Error(d.error);
     setSource(d.text, d.name, { reset: true });
+    setWritable(d.path);
     watchServer(d.path);
     remember(d.path);
     history.replaceState(null, '', `/?path=${encodeURIComponent(d.path)}`);
@@ -176,14 +180,27 @@ export function createFileBrowser({ stage, storage, setSource, getSource, setLiv
       const h = await item.getAsFileSystemHandle();
       if (h?.kind === 'file') {
         const f = await h.getFile();
+        setWritable(null);
         setSource(await f.text(), f.name, { reset: true });
         watchHandle(h);
         return;
       }
     }
     const f = e.dataTransfer.files?.[0];
-    if (f) { stopWatching(); setSource(await f.text(), f.name, { reset: true }); setLive(false); }
+    if (f) { stopWatching(); setWritable(null); setSource(await f.text(), f.name, { reset: true }); setLive(false); }
   });
 
-  return { open: openPicker, openPath, drawRecents, close() { picker.hidden = true; }, get isOpen() { return !picker.hidden; } };
+  /** Scrive il file solo se sul disco c'è ancora il testo su cui è stata calcolata la patch. */
+  async function save(text, expected) {
+    if (!writablePath) throw Object.assign(new Error('read-only'), { code: 'read-only' });
+    const response = await fetch('/api/save', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: writablePath, text, expected }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 409) throw Object.assign(new Error(data.error || 'conflict'), { code: 'conflict' });
+    if (!response.ok || data.error) throw new Error(data.error || response.statusText);
+  }
+
+  return { open: openPicker, openPath, drawRecents, save, get writable() { return Boolean(writablePath); }, close() { picker.hidden = true; }, get isOpen() { return !picker.hidden; } };
 }
