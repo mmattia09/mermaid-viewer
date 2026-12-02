@@ -48,7 +48,8 @@ survive hiding the panel. Defaults for new previews are configurable in VS Code:
 ```json
 {
   "mermaidViewer.engine": "pele",
-  "mermaidViewer.responsive": true
+  "mermaidViewer.responsive": true,
+  "mermaidViewer.mode": "read"
 }
 ```
 
@@ -153,7 +154,7 @@ are disabled.
 | `+`, `−` | Zoom |
 | `0`, percentage button | Center at 100% |
 | `F`, double click, Fit and center | Fit to the viewport |
-| `E`, pencil button | Toggle edit mode (flowcharts) |
+| `E`, eye / pencil buttons | Switch between read-only and edit mode |
 | Cmd/Ctrl + O | Open a file (browser only) |
 
 Empty source clears the preview. A rendering error keeps the last valid diagram
@@ -165,8 +166,22 @@ Mermaid stores no coordinates: Dagre, ELK and Pele recompute the layout on every
 render. Visual editing therefore does not move nodes freely. Each action in the
 preview becomes a minimal patch of the source, and the new layout follows.
 
-Turn on **Edit diagram** (pencil button, or `E`) in the toolbar. Dragging the
-background still pans; with edit mode off, the preview behaves as before.
+The toolbar has two modes:
+
+- **Read-only** (eye, default): the preview behaves exactly as before — pan,
+  zoom and export, with no selection and no changes to the file.
+- **Edit** (pencil): nodes and edges can be selected and changed. Dragging the
+  background still pans.
+
+Switch with the two buttons, the arrow keys on them, or `E`. The choice is saved
+like the other preferences. In VS Code, `mermaidViewer.mode` (`read` or `edit`)
+sets the mode for new previews:
+
+```json
+{
+  "mermaidViewer.mode": "read"
+}
+```
 
 | Action | Result in the source |
 |---|---|

@@ -19,7 +19,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const SHAPE_MENU = ['rect', 'rounded', 'stadium', 'subroutine', 'cylinder', 'circle', 'double-circle', 'diamond',
   'hexagon', 'parallelogram', 'parallelogram-alt', 'trapezoid', 'trapezoid-alt', 'asymmetric'];
 
-export function createVisualEditor({ stage, canvas, toggle, bar, getSource, host, toast, onModeChange }) {
+export function createVisualEditor({ stage, canvas, switcher, bar, getSource, host, toast, onModeChange }) {
   let enabled = false;
   let info = { editable: false };
   let selection = [];          // [{ kind: 'node' | 'edge', id }]
@@ -37,14 +37,16 @@ export function createVisualEditor({ stage, canvas, toggle, bar, getSource, host
     return info;
   }
 
-  function setEnabled(value) {
+  /** Solo le scelte dell'utente diventano preferenze; i default dell'host no. */
+  function setEnabled(value, { user = false } = {}) {
     enabled = Boolean(value);
-    toggle.setAttribute('aria-pressed', String(enabled));
-    toggle.classList.toggle('active', enabled);
+    for (const button of switcher.querySelectorAll('[data-mode]')) {
+      button.setAttribute('aria-checked', String((button.dataset.mode === 'edit') === enabled));
+    }
     stage.classList.toggle('editing', enabled);
     if (!enabled) { closeInline(false); selection = []; }
     refresh();
-    onModeChange?.(enabled);
+    if (user) onModeChange?.(enabled);
   }
 
   /** Da chiamare dopo ogni render e a ogni cambio del sorgente. */
@@ -317,7 +319,18 @@ export function createVisualEditor({ stage, canvas, toggle, bar, getSource, host
     if (action && !busy) actions[action]();
   });
   bar.addEventListener('pointerdown', event => event.stopPropagation());
-  toggle.addEventListener('click', () => setEnabled(!enabled));
+  /** Due modalità: sola lettura (pan, zoom ed export come prima) e modifica. */
+  switcher.addEventListener('click', event => {
+    const mode = event.target.closest('[data-mode]')?.dataset.mode;
+    if (mode && (mode === 'edit') !== enabled) setEnabled(mode === 'edit', { user: true });
+  });
+  switcher.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setEnabled(!enabled, { user: true });
+    switcher.querySelector(`[data-mode="${enabled ? 'edit' : 'read'}"]`).focus();
+  });
 
   /** Scorciatoie attive solo in modalità Modifica e fuori dai campi di testo. */
   function handleKey(event) {

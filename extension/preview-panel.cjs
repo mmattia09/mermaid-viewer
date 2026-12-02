@@ -24,7 +24,7 @@ async function createPreviewPanel(vscode, context, uri, strings, language) {
     const config = vscode.workspace.getConfiguration('mermaidViewer', uri);
     void panel.webview.postMessage({
       type: 'document', text: document.getText(), version: document.version, name: basename(document.uri.path),
-      settings: { engine: config.get('engine'), responsive: config.get('responsive') },
+      settings: { engine: config.get('engine'), responsive: config.get('responsive'), mode: config.get('mode') },
     });
   };
   const listeners = [

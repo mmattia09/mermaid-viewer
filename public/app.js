@@ -119,7 +119,7 @@ addEventListener('keydown', (e) => {
   else if (k === '-' || k === '_') viewport.centerZoom(1 / 1.2);
   else if (k === '0') viewport.centerActual();
   else if (k === 'f' || k === 'F') viewport.fit();
-  else if (k === 'e' || k === 'E') editor.setEnabled(!editor.enabled);
+  else if (k === 'e' || k === 'E') editor.setEnabled(!editor.enabled, { user: true });
 });
 
 /* ----------------------------------------------------------------- toast */
@@ -211,8 +211,12 @@ const vscodeHost = {
 };
 
 editor = createVisualEditor({
-  stage, canvas, toggle: $('#editToggle'), bar: $('#editBar'),
+  stage, canvas, switcher: $('#modeSwitch'), bar: $('#editBar'),
   getSource: () => state.source, host: vscode ? vscodeHost : browserHost, toast,
+  onModeChange(editing) {
+    state.mode = editing ? 'edit' : 'read';
+    storage.setItem('mv-mode', state.mode);
+  },
 });
 
 /* ---------------------------------------------------------------- export */
@@ -314,6 +318,7 @@ $('#engine').value = state.engine;
 $('#responsive').checked = state.responsive;
 $('#md').checked = state.markdown;
 themeSel.value = state.theme;
+editor.setEnabled(state.mode === 'edit');
 applyChrome();
 viewport.applyView();
 
@@ -336,6 +341,8 @@ if (vscode) {
       const initial = defaults === undefined;
       state.engine = initial && storage.getItem('mv-engine') ? state.engine : normalizePreference('engine', data.settings?.engine);
       state.responsive = initial && storage.getItem('mv-responsive') !== null ? state.responsive : normalizePreference('responsive', data.settings?.responsive);
+      state.mode = initial && storage.getItem('mv-mode') ? state.mode : normalizePreference('mode', data.settings?.mode);
+      editor.setEnabled(state.mode === 'edit');
       resetFraming();
       $('#engine').value = state.engine; $('#responsive').checked = state.responsive;
       defaults = nextDefaults;

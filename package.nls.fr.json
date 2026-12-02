@@ -2,5 +2,8 @@
   "command": "Ouvrir l’aperçu sur le côté",
   "engine": "Moteur par défaut des nouveaux aperçus.",
   "responsive": "Adapter le diagramme à la largeur du panneau.",
-  "description": "Aperçu Mermaid en direct avec déplacement, zoom, modification visuelle des flowcharts et export SVG/PNG/PDF"
+  "description": "Aperçu Mermaid en direct avec déplacement, zoom, modification visuelle des flowcharts et export SVG/PNG/PDF",
+  "mode": "Mode par défaut des nouveaux aperçus : lecture seule ou modification des flowcharts depuis l’aperçu.",
+  "modeRead": "Lecture seule : déplacement, zoom et export uniquement.",
+  "modeEdit": "Modification : modifiez les flowcharts depuis l’aperçu ; les changements vont dans le document ouvert."
 }

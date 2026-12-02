@@ -30,13 +30,14 @@ test('invalidated or failed preview work does not prevent subsequent renders', a
 
 test('preferences validate persisted values and tolerate unavailable storage', () => {
   const storage = createStorage(null, () => { throw Error('blocked'); });
-  expect(readPreferences(storage)).toEqual({ engine:'pele', theme:'auto', language:'auto', responsive:true, markdown:true });
+  expect(readPreferences(storage)).toEqual({ engine:'pele', theme:'auto', language:'auto', responsive:true, markdown:true, mode:'read' });
   expect(() => storage.setItem('mv-theme', 'dark')).not.toThrow();
-  const state = { 'mv-engine':'invalid', 'mv-theme':'invalid', 'mv-language':'xx', 'mv-responsive':'false' };
+  const state = { 'mv-engine':'invalid', 'mv-theme':'invalid', 'mv-language':'xx', 'mv-responsive':'false', 'mv-mode':'write' };
   const host = { getState: () => state, setState: () => {} };
   const preferences = readPreferences(createStorage(host));
   expect(preferences.engine).toBe('pele'); expect(preferences.theme).toBe('auto');
   expect(preferences.language).toBe('auto'); expect(preferences.responsive).toBe(false);
+  expect(preferences.mode).toBe('read');
 });
 
 test('concurrent panel requests share one creation and closed panels can reopen', async () => {

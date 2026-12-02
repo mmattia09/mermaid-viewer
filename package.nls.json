@@ -2,5 +2,8 @@
   "command": "Open Preview to the Side",
   "engine": "Default engine for new previews.",
   "responsive": "Adapt the diagram to the panel width.",
-  "description": "Live Mermaid preview with pan, zoom, visual flowchart editing and SVG/PNG/PDF export"
+  "description": "Live Mermaid preview with pan, zoom, visual flowchart editing and SVG/PNG/PDF export",
+  "mode": "Default mode for new previews: read-only, or editing of flowcharts from the preview.",
+  "modeRead": "Read-only: pan, zoom and export only.",
+  "modeEdit": "Edit: change flowcharts from the preview; edits go to the open document."
 }

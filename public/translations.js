@@ -59,8 +59,8 @@ export const translations = {
     "pdfLoadFailed": "Caricamento del modulo PDF non riuscito",
     "mermaidLoadFailed": "Caricamento Mermaid non riuscito",
     "sourceTooLarge": "Il diagramma supera il limite di 50.000 caratteri",
-    "editMode": "Modifica il diagramma",
-    "editModeShortcut": "Modifica il diagramma (E)",
+    "editMode": "Modifica",
+    "editModeShortcut": "Modifica (E)",
     "editTools": "Strumenti di modifica",
     "editHint": "Clic su un nodo o un arco · Maiusc+clic su due nodi per collegarli",
     "editEmpty": "Ancora niente da modificare",
@@ -97,7 +97,10 @@ export const translations = {
     "shape_parallelogram-alt": "Parallelogramma (alt.)",
     "shape_trapezoid": "Trapezio",
     "shape_trapezoid-alt": "Trapezio (alt.)",
-    "shape_asymmetric": "Asimmetrico"
+    "shape_asymmetric": "Asimmetrico",
+    "previewMode": "Modalità anteprima",
+    "readMode": "Sola lettura",
+    "readModeShortcut": "Sola lettura (E)"
   },
   "en": {
     "open": "Open…",
@@ -159,8 +162,8 @@ export const translations = {
     "pdfLoadFailed": "Failed to load PDF module",
     "mermaidLoadFailed": "Failed to load Mermaid",
     "sourceTooLarge": "The diagram exceeds the 50,000-character limit",
-    "editMode": "Edit diagram",
-    "editModeShortcut": "Edit diagram (E)",
+    "editMode": "Edit",
+    "editModeShortcut": "Edit (E)",
     "editTools": "Editing tools",
     "editHint": "Click a node or an edge · Shift-click two nodes to connect them",
     "editEmpty": "Nothing to edit yet",
@@ -197,7 +200,10 @@ export const translations = {
     "shape_parallelogram-alt": "Parallelogram (alt)",
     "shape_trapezoid": "Trapezoid",
     "shape_trapezoid-alt": "Trapezoid (alt)",
-    "shape_asymmetric": "Asymmetric"
+    "shape_asymmetric": "Asymmetric",
+    "previewMode": "Preview mode",
+    "readMode": "Read-only",
+    "readModeShortcut": "Read-only (E)"
   },
   "fr": {
     "open": "Ouvrir…",
@@ -259,8 +265,8 @@ export const translations = {
     "pdfLoadFailed": "Impossible de charger le module PDF",
     "mermaidLoadFailed": "Impossible de charger Mermaid",
     "sourceTooLarge": "Le diagramme dépasse la limite de 50 000 caractères",
-    "editMode": "Modifier le diagramme",
-    "editModeShortcut": "Modifier le diagramme (E)",
+    "editMode": "Modification",
+    "editModeShortcut": "Modification (E)",
     "editTools": "Outils de modification",
     "editHint": "Cliquez sur un nœud ou un lien · Maj+clic sur deux nœuds pour les relier",
     "editEmpty": "Rien à modifier pour l’instant",
@@ -297,7 +303,10 @@ export const translations = {
     "shape_parallelogram-alt": "Parallélogramme (alt.)",
     "shape_trapezoid": "Trapèze",
     "shape_trapezoid-alt": "Trapèze (alt.)",
-    "shape_asymmetric": "Asymétrique"
+    "shape_asymmetric": "Asymétrique",
+    "previewMode": "Mode de l’aperçu",
+    "readMode": "Lecture seule",
+    "readModeShortcut": "Lecture seule (E)"
   },
   "de": {
     "open": "Öffnen…",
@@ -359,8 +368,8 @@ export const translations = {
     "pdfLoadFailed": "PDF-Modul konnte nicht geladen werden",
     "mermaidLoadFailed": "Mermaid konnte nicht geladen werden",
     "sourceTooLarge": "Das Diagramm überschreitet die Grenze von 50.000 Zeichen",
-    "editMode": "Diagramm bearbeiten",
-    "editModeShortcut": "Diagramm bearbeiten (E)",
+    "editMode": "Bearbeiten",
+    "editModeShortcut": "Bearbeiten (E)",
     "editTools": "Bearbeitungswerkzeuge",
     "editHint": "Klicke auf einen Knoten oder eine Kante · Umschalt+Klick auf zwei Knoten verbindet sie",
     "editEmpty": "Noch nichts zu bearbeiten",
@@ -397,7 +406,10 @@ export const translations = {
     "shape_parallelogram-alt": "Parallelogramm (alt.)",
     "shape_trapezoid": "Trapez",
     "shape_trapezoid-alt": "Trapez (alt.)",
-    "shape_asymmetric": "Asymmetrisch"
+    "shape_asymmetric": "Asymmetrisch",
+    "previewMode": "Vorschaumodus",
+    "readMode": "Schreibgeschützt",
+    "readModeShortcut": "Schreibgeschützt (E)"
   },
   "es": {
     "open": "Abrir…",
@@ -459,8 +471,8 @@ export const translations = {
     "pdfLoadFailed": "No se pudo cargar el módulo PDF",
     "mermaidLoadFailed": "No se pudo cargar Mermaid",
     "sourceTooLarge": "El diagrama supera el límite de 50.000 caracteres",
-    "editMode": "Editar diagrama",
-    "editModeShortcut": "Editar diagrama (E)",
+    "editMode": "Edición",
+    "editModeShortcut": "Edición (E)",
     "editTools": "Herramientas de edición",
     "editHint": "Haz clic en un nodo o un enlace · Mayús+clic en dos nodos para conectarlos",
     "editEmpty": "Todavía no hay nada que editar",
@@ -497,6 +509,9 @@ export const translations = {
     "shape_parallelogram-alt": "Paralelogramo (alt.)",
     "shape_trapezoid": "Trapecio",
     "shape_trapezoid-alt": "Trapecio (alt.)",
-    "shape_asymmetric": "Asimétrico"
+    "shape_asymmetric": "Asimétrico",
+    "previewMode": "Modo de vista previa",
+    "readMode": "Solo lectura",
+    "readModeShortcut": "Solo lectura (E)"
   }
 };

@@ -398,7 +398,10 @@ select.btn { appearance: auto; background: var(--btn); border-color: var(--line)
 }
 
 /* ---------- modalità Modifica ---------- */
-.btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.mode-switch { display: flex; align-items: center; background: var(--btn); border: 1px solid var(--line); border-radius: 6px; }
+.mode-switch .btn { height: 26px; }
+.mode-switch [aria-checked="true"] { background: var(--btn-h); }
+.mode-switch [data-mode="edit"][aria-checked="true"] { background: var(--accent); color: #fff; }
 .edit-bar {
   position: absolute; top: 10px; left: 0; right: 0; margin-inline: auto; width: max-content; z-index: 4;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px;

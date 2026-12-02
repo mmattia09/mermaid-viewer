@@ -2,5 +2,8 @@
   "command": "Abrir vista previa al lado",
   "engine": "Motor predeterminado para las nuevas vistas previas.",
   "responsive": "Adaptar el diagrama al ancho del panel.",
-  "description": "Vista previa Mermaid en vivo con desplazamiento, zoom, edición visual de flowcharts y exportación SVG/PNG/PDF"
+  "description": "Vista previa Mermaid en vivo con desplazamiento, zoom, edición visual de flowcharts y exportación SVG/PNG/PDF",
+  "mode": "Modo predeterminado de las nuevas vistas previas: solo lectura o edición de flowcharts desde la vista previa.",
+  "modeRead": "Solo lectura: solo desplazamiento, zoom y exportación.",
+  "modeEdit": "Edición: cambia los flowcharts desde la vista previa; los cambios van al documento abierto."
 }
