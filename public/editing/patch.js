@@ -1,0 +1,405 @@
+/* Operazioni di editing tradotte in patch testuali minime.
+ *
+ * Ogni operazione riceve il sorgente e restituisce `{ edits, selection }`:
+ * `edits` è un elenco di sostituzioni `{ start, end, text }` riferite al testo
+ * originale, senza sovrapposizioni. Si tocca solo l'istruzione interessata
+ * (più eventuali `class`, `style`, `click` e `linkStyle` che la citano):
+ * commenti, direttive, frontmatter e formattazione del resto non cambiano mai.
+ *
+ * Il modulo è puro e indipendente dall'host: lo usano l'app nel browser, la
+ * webview di VS Code e può usarlo qualunque altro editor.
+ */
+
+import { EditError, SHAPES, parseFlowchart, nodeDefinition } from './flowchart.js';
+
+export { EditError, SHAPES, parseFlowchart, describeFlowchart, isValidNodeId } from './flowchart.js';
+
+/** Applica le sostituzioni dall'ultima alla prima. */
+export function applyEdits(text, edits) {
+  const sorted = [...edits].sort((a, b) => b.start - a.start || b.end - a.end);
+  for (let k = 1; k < sorted.length; k++) {
+    if (sorted[k].end > sorted[k - 1].start) throw new EditError('overlapping-edits');
+  }
+  let out = text;
+  for (const { start, end, text: value } of sorted) out = out.slice(0, start) + value + out.slice(end);
+  return out;
+}
+
+/** Esegue un'operazione descritta da un oggetto serializzabile. */
+export function applyOperation(text, operation) {
+  const handler = OPERATIONS[operation?.type];
+  if (!handler) throw new EditError('unknown-operation');
+  const result = handler(text, operation);
+  return { ...result, text: applyEdits(text, result.edits) };
+}
+
+const OPERATIONS = {
+  renameNode: (text, { id, label }) => renameNode(text, id, label),
+  setEdgeLabel: (text, { id, label }) => setEdgeLabel(text, id, label),
+  addNode: (text, { label }) => addNode(text, label),
+  addConnectedNode: (text, { from, label }) => addConnectedNode(text, from, label),
+  deleteNode: (text, { id }) => deleteNode(text, id),
+  setNodeShape: (text, { id, shape }) => setNodeShape(text, id, shape),
+  connectNodes: (text, { from, to }) => connectNodes(text, from, to),
+  deleteEdge: (text, { id }) => deleteEdge(text, id),
+  reverseEdge: (text, { id }) => reverseEdge(text, id),
+};
+
+/* ------------------------------------------------------------- utilità */
+
+function load(text) {
+  const model = parseFlowchart(text);
+  if (!model.ok) throw new EditError(model.reason, { line: model.line, diagram: model.diagram });
+  return model;
+}
+
+function requireNode(model, id) {
+  const node = model.nodes.get(id);
+  if (!node) throw new EditError('node-not-found', { id });
+  return node;
+}
+
+function requireEdge(model, id) {
+  const edge = model.edges.find(e => e.id === id);
+  if (!edge) throw new EditError('edge-not-found', { id });
+  return edge;
+}
+
+const cleanLabel = value => String(value ?? '').replace(/\r?\n/g, '<br>').trim();
+const quote = value => `"${value.replaceAll('"', '#quot;')}"`;
+
+/** Label di nodo nella forma più vicina all'originale che resti valida. */
+function encodeNodeLabel(value, def) {
+  if (def?.markdown && !value.includes('`')) return quote(`\`${value}\``);
+  if (def?.quoted || /["[\](){}|\/\\]/.test(value)) return quote(value);
+  return value;
+}
+
+/** Label di arco: tra barre verticali oppure in linea (`-- testo -->`). */
+function encodeEdgeLabel(value, label, kind) {
+  if (label?.markdown && !value.includes('`')) return quote(`\`${value}\``);
+  const forbidden = label?.form === 'inline' ? { normal: '-', thick: '=', dotted: '.' }[kind] ?? '' : '';
+  if (label?.quoted || /["[\](){}|]/.test(value) || (forbidden && value.includes(forbidden))) return quote(value);
+  return value;
+}
+
+/** Fine della riga, prima di un eventuale `\r\n`. */
+const lineEnd = (text, p) => {
+  const e = text.indexOf('\n', p);
+  if (e === -1) return text.length;
+  return text[e - 1] === '\r' ? e - 1 : e;
+};
+/** Le righe nuove usano lo stesso fine riga del file. */
+const newline = text => (text.includes('\r\n') ? '\r\n' : '\n');
+const indentOf = (text, stmt) => /^[ \t]*/.exec(text.slice(stmt.lineStart))[0];
+
+function bodyIndent(model) {
+  const first = model.statements.find(s => !s.parent);
+  if (first) return indentOf(model.text, first);
+  return '    ';
+}
+
+/** Rimuove un'istruzione: l'intera riga se è sola, altrimenti solo il suo testo. */
+function removeStatement(text, stmt) {
+  const stop = stmt.separatorEnd ?? stmt.end;
+  const eol = lineEnd(text, stop);
+  const before = text.slice(stmt.lineStart, stmt.start);
+  const after = text.slice(stop, eol);
+  if (/^[ \t]*$/.test(before) && /^[ \t\r]*$/.test(after)) {
+    if (eol < text.length) return { start: stmt.lineStart, end: text.indexOf('\n', eol) + 1, text: '' };
+    // Ultima riga senza a capo finale: si toglie l'a capo che la precede.
+    const start = Math.max(0, stmt.lineStart - (text[stmt.lineStart - 2] === '\r' ? 2 : 1));
+    return { start, end: eol, text: '' };
+  }
+  let end = stop;
+  while (end < eol && (text[end] === ' ' || text[end] === '\t')) end++;
+  return { start: stmt.start, end, text: '' };
+}
+
+function replaceStatement(text, stmt, replacement) {
+  if (replacement === null) return removeStatement(text, stmt);
+  if (replacement === text.slice(stmt.start, stmt.end)) return null;
+  return { start: stmt.start, end: stmt.end, text: replacement };
+}
+
+/** Un nodo isolato va conservato se definisce qualcosa o se non compare altrove. */
+function isNeeded(model, ref, removedIds) {
+  if (ref.def || ref.metadata || ref.className) return true;
+  if (removedIds.has(ref.id)) return false;
+  return !model.nodes.get(ref.id).refs.some(other => other.statement !== ref.statement);
+}
+
+/**
+ * Riscrive una catena tenendo i nodi per cui `keepNode` è vero e gli archi per
+ * cui `dropLink` è falso. I pezzi rimasti restano nel testo originale e,
+ * quando la catena si spezza, vanno su righe separate con lo stesso rientro.
+ */
+function rewriteChain(model, stmt, { keepNode = () => true, dropLink = () => false, removedIds = new Set(), detached = [] }) {
+  const { text } = model;
+  const groups = stmt.groups.map(group => ({ group, nodes: group.nodes.filter(keepNode) }));
+  const groupText = ({ group, nodes }) => nodes.length === group.nodes.length
+    ? text.slice(group.start, group.end)
+    : nodes.map(ref => text.slice(ref.start, ref.end)).join(' & ');
+  const segments = [];
+  let current = null;
+  const close = () => {
+    if (!current) return;
+    if (current.size > 1 || current.refs.some(ref => isNeeded(model, ref, removedIds))) segments.push(current.text);
+    current = null;
+  };
+  groups.forEach((entry, g) => {
+    if (!entry.nodes.length) { close(); return; }
+    if (current && g > 0 && groups[g - 1].nodes.length && !dropLink(g - 1)) {
+      current.text += text.slice(stmt.groups[g - 1].end, stmt.groups[g].start) + groupText(entry);
+      current.size++;
+      current.refs.push(...entry.nodes);
+    } else {
+      close();
+      current = { text: groupText(entry), size: 1, refs: [...entry.nodes] };
+    }
+  });
+  close();
+  for (const ref of detached) if (isNeeded(model, ref, removedIds)) segments.push(text.slice(ref.start, ref.end));
+  if (!segments.length) return null;
+  return segments.join(`${newline(text)}${indentOf(text, stmt)}`);
+}
+
+/** Aggiorna gli indici di `linkStyle`, che Mermaid rifiuta se fuori intervallo. */
+function remapLinkStyles(model, map) {
+  const edits = [];
+  for (const stmt of model.linkStyles) {
+    if (stmt.isDefault || !stmt.indices.length) continue;
+    const next = stmt.indices.map(({ value }) => map(value)).filter(value => value !== null);
+    if (next.length === stmt.indices.length && next.every((value, k) => value === stmt.indices[k].value)) continue;
+    if (!next.length) { edits.push(removeStatement(model.text, stmt)); continue; }
+    edits.push({ start: stmt.listStart, end: stmt.listEnd, text: next.join(',') });
+  }
+  return edits;
+}
+
+function linkStylesAfterRemoval(model, removed) {
+  const sorted = [...removed].sort((a, b) => a - b);
+  return remapLinkStyles(model, value => removed.has(value) ? null : value - sorted.filter(r => r < value).length);
+}
+
+function linkStylesAfterInsertion(model, index) {
+  return remapLinkStyles(model, value => value >= index ? value + 1 : value);
+}
+
+/** Primo id libero della forma N1, N2… */
+function freshId(model) {
+  const taken = new Set([...model.nodes.keys(), ...model.subgraphs.map(s => s.id), ...model.edgeIds]);
+  let k = 1;
+  while (taken.has(`N${k}`)) k++;
+  return `N${k}`;
+}
+
+function edgesBefore(model, position) {
+  return model.edges.filter(edge => edge.statement.start < position).length;
+}
+
+/** Inserisce una nuova riga dopo quella in cui termina `stmt`. */
+function insertAfter(model, stmt, line) {
+  const position = lineEnd(model.text, stmt.separatorEnd ?? stmt.end);
+  return { position, edit: { start: position, end: position, text: `${newline(model.text)}${indentOf(model.text, stmt)}${line}` } };
+}
+
+/** Accoda una riga al livello principale del documento. */
+function appendRoot(model, line) {
+  const { text } = model;
+  let position = text.length;
+  while (position > 0 && /\s/.test(text[position - 1])) position--;
+  return { position, edit: { start: position, end: position, text: `${newline(text)}${bodyIndent(model)}${line}` } };
+}
+
+/** Ultima istruzione del blocco (radice o sottografo) che cita uno dei nodi. */
+function anchorIn(model, ids) {
+  const firsts = ids.map(id => requireNode(model, id).refs[0]);
+  const block = firsts[0].statement.parent;
+  if (firsts.some(ref => ref.statement.parent !== block)) return null;
+  let anchor = null;
+  for (const stmt of model.statements) {
+    if (stmt.kind === 'chain' && stmt.parent === block && stmt.groups.some(g => g.nodes.some(ref => ids.includes(ref.id)))) anchor = stmt;
+  }
+  return anchor;
+}
+
+/* ---------------------------------------------------------- operazioni */
+
+export function renameNode(text, id, label) {
+  const model = load(text);
+  const node = requireNode(model, id);
+  const value = cleanLabel(label);
+  if (!value) throw new EditError('empty-label');
+  if (node.refs.some(ref => ref.metadata)) throw new EditError('metadata-node', { id });
+  const ref = nodeDefinition(model, id);
+  if (ref) {
+    const { def } = ref;
+    return { edits: [{ start: def.contentStart, end: def.contentEnd, text: encodeNodeLabel(value, def) }], selection: { kind: 'node', id } };
+  }
+  const first = node.refs[0];
+  return { edits: [{ start: first.idEnd, end: first.idEnd, text: `[${encodeNodeLabel(value, null)}]` }], selection: { kind: 'node', id } };
+}
+
+export function setNodeShape(text, id, shapeName) {
+  const model = load(text);
+  const node = requireNode(model, id);
+  const shape = SHAPES.find(s => s.name === shapeName);
+  if (!shape) throw new EditError('unknown-shape', { shape: shapeName });
+  if (node.refs.some(ref => ref.metadata)) throw new EditError('metadata-node', { id });
+  const ref = nodeDefinition(model, id);
+  if (!ref) {
+    const first = node.refs[0];
+    return { edits: [{ start: first.idEnd, end: first.idEnd, text: `${shape.open}${encodeNodeLabel(id, null)}${shape.close}` }], selection: { kind: 'node', id } };
+  }
+  const { def } = ref;
+  if (def.shape === shape.name) return { edits: [], selection: { kind: 'node', id } };
+  const content = text.slice(def.contentStart, def.contentEnd);
+  const edits = [
+    { start: def.start, end: def.contentStart, text: shape.open },
+    { start: def.contentEnd, end: def.end, text: shape.close },
+  ];
+  // Le barre oblique nel testo nudo cambiano significato con le forme inclinate.
+  if (!def.quoted && /[\/\\]/.test(content)) edits.splice(1, 0, { start: def.contentStart, end: def.contentEnd, text: quote(content) });
+  return { edits, selection: { kind: 'node', id } };
+}
+
+export function setEdgeLabel(text, id, label) {
+  const model = load(text);
+  const edge = requireEdge(model, id);
+  const link = edge.statement.links[edge.link];
+  const value = cleanLabel(label);
+  const selection = { kind: 'edge', index: edge.index };
+  if (!link.label) {
+    if (!value) return { edits: [], selection };
+    return { edits: [{ start: link.opEnd, end: link.opEnd, text: `|${encodeEdgeLabel(value, null, link.kind)}|` }], selection };
+  }
+  if (value) {
+    return { edits: [{ start: link.label.contentStart, end: link.label.contentEnd, text: encodeEdgeLabel(value, link.label, link.kind) }], selection };
+  }
+  if (link.label.form === 'pipe') {
+    let end = link.label.end;
+    const hadSpace = link.label.start > link.opEnd;
+    while (hadSpace && (text[end] === ' ' || text[end] === '\t')) end++;
+    return { edits: [{ start: hadSpace ? link.opEnd : link.label.start, end: hadSpace ? end : link.label.end, text: hadSpace ? ' ' : '' }], selection };
+  }
+  // `-- testo -->` torna a essere l'arco semplice equivalente.
+  const plain = link.kind === 'dotted' && !link.op.startsWith('-') ? `${link.startMarker}-${link.op}` : `${link.startMarker}${link.op}`;
+  return { edits: [{ start: link.opStart, end: link.end, text: plain }], selection };
+}
+
+export function addNode(text, label) {
+  const model = load(text);
+  const value = cleanLabel(label);
+  if (!value) throw new EditError('empty-label');
+  const id = freshId(model);
+  const { edit } = appendRoot(model, `${id}[${encodeNodeLabel(value, null)}]`);
+  return { edits: [edit], selection: { kind: 'node', id } };
+}
+
+export function addConnectedNode(text, from, label) {
+  const model = load(text);
+  requireNode(model, from);
+  const value = cleanLabel(label);
+  if (!value) throw new EditError('empty-label');
+  const id = freshId(model);
+  const line = `${from} --> ${id}[${encodeNodeLabel(value, null)}]`;
+  const anchor = anchorIn(model, [from]);
+  const { position, edit } = anchor ? insertAfter(model, anchor, line) : appendRoot(model, line);
+  return { edits: [edit, ...linkStylesAfterInsertion(model, edgesBefore(model, position))], selection: { kind: 'node', id } };
+}
+
+export function connectNodes(text, from, to) {
+  const model = load(text);
+  requireNode(model, from);
+  requireNode(model, to);
+  const line = `${from} --> ${to}`;
+  // Nello stesso sottografo l'arco resta lì; altrimenti va al livello principale,
+  // dove non cambia l'appartenenza dei nodi ai sottografi.
+  const anchor = anchorIn(model, [from, to]);
+  const { position, edit } = anchor ? insertAfter(model, anchor, line) : appendRoot(model, line);
+  const index = edgesBefore(model, position);
+  return { edits: [edit, ...linkStylesAfterInsertion(model, index)], selection: { kind: 'edge', index } };
+}
+
+export function deleteNode(text, id) {
+  const model = load(text);
+  const node = requireNode(model, id);
+  const removedIds = new Set([id]);
+  const edits = [];
+  for (const stmt of new Set(node.refs.map(ref => ref.statement))) {
+    const edit = replaceStatement(text, stmt, rewriteChain(model, stmt, { keepNode: ref => ref.id !== id, removedIds }));
+    if (edit) edits.push(edit);
+  }
+  for (const stmt of model.references) {
+    const hits = stmt.ids.filter(entry => entry.id === id);
+    if (!hits.length) continue;
+    const rest = stmt.ids.filter(entry => entry.id !== id);
+    if (stmt.kind !== 'class' || !rest.length) edits.push(removeStatement(text, stmt));
+    else edits.push({ start: stmt.listStart, end: stmt.listEnd, text: rest.map(entry => entry.id).join(',') });
+  }
+  const removed = new Set(model.edges.filter(e => e.from === id || e.to === id).map(e => e.index));
+  edits.push(...linkStylesAfterRemoval(model, removed));
+  return { edits: mergeLineRemovals(edits), selection: null };
+}
+
+export function deleteEdge(text, id) {
+  const model = load(text);
+  const edge = requireEdge(model, id);
+  const stmt = edge.statement;
+  const l = edge.link;
+  const left = stmt.groups[l], right = stmt.groups[l + 1];
+  let replacement;
+  if (left.nodes.length === 1 && right.nodes.length === 1) {
+    replacement = rewriteChain(model, stmt, { dropLink: k => k === l });
+  } else if (l === 0 && right.nodes.length === 1) {
+    // `A & B --> C`: si toglie A dal gruppo iniziale e lo si conserva da solo se serve.
+    replacement = rewriteChain(model, stmt, { keepNode: ref => ref !== edge.fromRef, detached: [edge.fromRef] });
+  } else if (l === stmt.links.length - 1 && left.nodes.length === 1) {
+    replacement = rewriteChain(model, stmt, { keepNode: ref => ref !== edge.toRef, detached: [edge.toRef] });
+  } else {
+    throw new EditError('multi-node-edge', { id });
+  }
+  const edit = replaceStatement(text, stmt, replacement);
+  return { edits: [edit, ...linkStylesAfterRemoval(model, new Set([edge.index]))].filter(Boolean), selection: null };
+}
+
+export function reverseEdge(text, id) {
+  const model = load(text);
+  const edge = requireEdge(model, id);
+  const stmt = edge.statement;
+  const l = edge.link;
+  const left = stmt.groups[l], right = stmt.groups[l + 1];
+  if (left.nodes.length !== 1 || right.nodes.length !== 1) throw new EditError('multi-node-edge', { id });
+  const slice = (a, b) => text.slice(a, b);
+  const between = slice(left.end, right.start);
+  const selection = { kind: 'edge', index: edge.index };
+  if (stmt.groups.length === 2) {
+    return { edits: [{ start: left.start, end: right.end, text: slice(right.start, right.end) + between + slice(left.start, left.end) }], selection };
+  }
+  // In una catena l'arco invertito diventa un'istruzione a sé, nello stesso ordine.
+  const last = stmt.groups.length - 1;
+  const parts = [];
+  if (l > 0) parts.push(slice(stmt.start, left.end));
+  parts.push(slice(right.start, right.end) + between + (l > 0 ? left.nodes[0].id : slice(left.start, left.end)));
+  if (l + 1 < last) parts.push(right.nodes[0].id + slice(right.end, stmt.end));
+  const replacement = parts.join(`${newline(text)}${indentOf(text, stmt)}`);
+  return { edits: [{ start: stmt.start, end: stmt.end, text: replacement }], selection };
+}
+
+/** Righe adiacenti rimosse insieme restano sostituzioni distinte e compatibili. */
+function mergeLineRemovals(edits) {
+  const sorted = edits.filter(Boolean).sort((a, b) => a.start - b.start);
+  const out = [];
+  for (const edit of sorted) {
+    const previous = out.at(-1);
+    if (previous && edit.start < previous.end) {
+      // Due rimozioni che si toccano (stessa riga): si uniscono.
+      previous.end = Math.max(previous.end, edit.end);
+      previous.text += edit.text;
+      continue;
+    }
+    out.push({ ...edit });
+  }
+  return out;
+}
