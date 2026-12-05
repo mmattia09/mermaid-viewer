@@ -105,6 +105,19 @@
           "type": "boolean",
           "default": true,
           "description": "%responsive%"
+        },
+        "mermaidViewer.mode": {
+          "type": "string",
+          "enum": [
+            "read",
+            "edit"
+          ],
+          "enumDescriptions": [
+            "%modeRead%",
+            "%modeEdit%"
+          ],
+          "default": "read",
+          "description": "%mode%"
         }
       }
     },

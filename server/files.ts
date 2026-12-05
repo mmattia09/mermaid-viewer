@@ -1,5 +1,9 @@
-import { readdir, readFile, stat, realpath } from 'node:fs/promises';
-import { basename, dirname, resolve } from 'node:path';
+import { readdir, readFile, stat, realpath, writeFile, rename, rm } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+
+/** Il contenuto sul disco non è più quello su cui è stata calcolata la modifica. */
+export class ConflictError extends Error {}
 
 /** Resolve and authorize files once for each read, including watcher refreshes. */
 export function createFileAccess(roots: string[]) {
@@ -46,5 +50,27 @@ export function createFileAccess(roots: string[]) {
     };
   }
 
-  return { openFile, browse };
+  /**
+   * Scrittura atomica di un diagramma già consentito in lettura: stesso
+   * controllo di radici ed estensione, poi confronto con l'ultimo testo noto al
+   * client (coerente con il watcher, che lavora sul contenuto) e rename di un
+   * file temporaneo nella stessa cartella.
+   */
+  async function saveFile(p: string, text: string, expected: string) {
+    const file = await openFile(p);
+    if (file.text !== expected) throw new ConflictError('il file è cambiato sul disco');
+    const { mode } = await stat(file.path);
+    const temp = join(dirname(file.path), `.${basename(file.path)}.${randomUUID()}.tmp`);
+    try {
+      await writeFile(temp, text, { encoding: 'utf8', mode: mode & 0o777, flag: 'wx' });
+      // Ultimo controllo subito prima della sostituzione, per restringere la finestra di conflitto.
+      if ((await readFile(file.path, 'utf8')) !== expected) throw new ConflictError('il file è cambiato sul disco');
+      await rename(temp, file.path);
+    } finally {
+      await rm(temp, { force: true });
+    }
+    return { path: file.path, name: file.name };
+  }
+
+  return { openFile, browse, saveFile };
 }

@@ -377,7 +377,7 @@ select.btn { appearance: auto; background: var(--btn); border-color: var(--line)
 }
 
 @media print {
-  .bar, .drop, .err, .toast { display: none !important; }
+  .bar, .drop, .err, .toast, .edit-bar, .mv-inline { display: none !important; }
   .stage { position: static; inset: auto; overflow: visible; background: #fff; }
   .canvas { transform: none !important; position: static; }
 }
@@ -395,4 +395,36 @@ select.btn { appearance: auto; background: var(--btn); border-color: var(--line)
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+
+/* ---------- modalità Modifica ---------- */
+.mode-switch { display: flex; align-items: center; background: var(--btn); border: 1px solid var(--line); border-radius: 6px; }
+.mode-switch .btn { height: 26px; }
+.mode-switch [aria-checked="true"] { background: var(--btn-h); }
+.mode-switch [data-mode="edit"][aria-checked="true"] { background: var(--accent); color: #fff; }
+.edit-bar {
+  position: absolute; top: 10px; left: 0; right: 0; margin-inline: auto; width: max-content; z-index: 4;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px;
+  max-width: calc(100% - 16px); padding: 4px; font-size: 12px;
+  background: var(--btn); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow);
+  font-family: var(--vscode-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+}
+.edit-bar[hidden] { display: none; }
+.edit-bar .btn { height: 26px; }
+.edit-bar select.btn { max-width: 150px; }
+.edit-note { color: var(--dim); padding: 0 6px; }
+.edit-history { display: flex; gap: 2px; padding-left: 4px; margin-left: 2px; border-left: 1px solid var(--line); }
+.btn:disabled { opacity: .5; cursor: default; }
+.stage.editing .canvas { user-select: none; -webkit-user-select: none; }
+.stage.editing .pele-node, .stage.editing g.node, .stage.editing .pele-edge-label,
+.stage.editing .edgeLabel, .stage.editing .mv-hit { cursor: pointer; }
+.mv-hit { fill: none !important; stroke: transparent !important; stroke-width: 14px !important; pointer-events: stroke; }
+.stage.editing .pele-node:hover, .stage.editing g.node:hover { filter: drop-shadow(0 0 2px var(--accent)); }
+.mv-selected, .stage.editing .mv-selected:hover { filter: drop-shadow(0 0 1.5px var(--accent)) drop-shadow(0 0 3px var(--accent)); }
+.pele-edge.mv-selected > path:not(.mv-hit, .pele-marker), path.mv-selected:not(.mv-hit) { stroke: var(--accent) !important; }
+.pele-edge.mv-selected > .pele-marker { fill: var(--accent) !important; }
+.mv-inline {
+  position: absolute; z-index: 6; height: 30px; padding: 0 8px; font: 13px/1 inherit;
+  color: var(--fg); background: var(--btn); border: 2px solid var(--accent); border-radius: 6px;
+  box-shadow: var(--shadow); outline: none;
 }

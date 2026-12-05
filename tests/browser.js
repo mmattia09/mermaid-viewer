@@ -47,7 +47,7 @@
     for (const width of [320, 420]) {
       frame.style.width = `${width}px`;
       await new Promise(r => setTimeout(r, 200));
-      const controls = ['#zoomLabel', '#fit', '#optionsBtn', '#exportBtn'].map(s => doc.querySelector(s).getBoundingClientRect());
+      const controls = ['#zoomLabel', '#fit', '#modeSwitch', '#optionsBtn', '#exportBtn'].map(s => doc.querySelector(s).getBoundingClientRect());
       assert(controls.every(r => r.left >= 0 && r.right <= width && Math.abs(r.y - controls[0].y) <= 1), `Toolbar stays on one row at ${width}px`);
       doc.querySelector('#optionsBtn').click();
       const menu = doc.querySelector('#optionsMenu').getBoundingClientRect();
@@ -55,6 +55,30 @@
       doc.querySelector('#optionsBtn').click();
     }
     assert(svg().viewBox.baseVal.height > svg().viewBox.baseVal.width, 'Responsive Pele adapts direction');
+    const readButton = doc.querySelector('[data-mode="read"]'), editButton = doc.querySelector('[data-mode="edit"]');
+    assert(readButton.getAttribute('aria-checked') === 'true' && doc.querySelector('#editBar').hidden, 'Previews start read-only');
+    svg().querySelector('.pele-node[data-id="B"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, detail: 1 }));
+    assert(!svg().querySelector('.mv-selected, .mv-hit'), 'Read-only mode does not select or add edit helpers');
+    editButton.click();
+    assert(editButton.getAttribute('aria-checked') === 'true' && readButton.getAttribute('aria-checked') === 'false' && !doc.querySelector('#editBar').hidden, 'Edit mode shows the editing toolbar');
+    const node = svg().querySelector('.pele-node[data-id="B"]');
+    node.dispatchEvent(new win.MouseEvent('click', { bubbles: true, detail: 1 }));
+    assert(node.classList.contains('mv-selected'), 'Clicking a node selects it');
+    node.dispatchEvent(new win.MouseEvent('dblclick', { bubbles: true }));
+    const inline = doc.querySelector('.mv-inline');
+    assert(inline?.value === 'Next', 'Double click edits the node label inline');
+    inline.value = 'Renamed';
+    inline.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await wait(() => messages.some(m => m.type === 'edit'));
+    const edit = messages.find(m => m.type === 'edit');
+    assert(edit.edits.length === 1 && edit.edits[0].text === 'Renamed' && source.slice(edit.edits[0].start, edit.edits[0].end) === 'Next', 'Rename sends a minimal patch to the host');
+    win.postMessage({ type: 'editResult', id: edit.id, ok: true }, '*');
+    win.postMessage({ type: 'document', text: source.replace('Next', 'Renamed'), version: 2, name: 'test.mmd', settings: { engine: 'pele', responsive: true } }, '*');
+    await wait(() => svg().textContent.includes('Renamed') && svg().querySelector('.pele-node[data-id="B"]').classList.contains('mv-selected'));
+    assert(true, 'The host update re-renders and keeps the selection');
+    doc.body.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'z', metaKey: true, bubbles: true }));
+    await wait(() => messages.some(m => m.type === 'undo'));
+    assert(true, 'Undo is delegated to the editor history');
     doc.querySelector('#responsive').click();
     await wait(() => doc.querySelector('#zoomLabel').textContent === '100%' && svg().viewBox.baseVal.width > svg().viewBox.baseVal.height);
     assert(centered(), 'Disabling responsive centers the natural-size diagram');
@@ -84,6 +108,9 @@
     doc.querySelector('[data-export="png@2"]').click();
     await wait(() => messages.some(m => m.type === 'export' && m.ext === 'png'));
     assert(messages.some(m => m.ext === 'svg' && atob(m.data).includes('--pele-bg')), 'SVG export embeds theme variables');
+    assert(messages.some(m => m.ext === 'svg' && !atob(m.data).includes('mv-hit') && !atob(m.data).includes('mv-selected')), 'Exports omit editing helpers');
+    readButton.click();
+    assert(doc.querySelector('#editBar').hidden && !svg().querySelector('.mv-hit'), 'Switching back to read-only removes editing');
     assert(messages.some(m => m.ext === 'png' && m.data.startsWith('iVBOR')), 'Pele PNG export produces a valid PNG');
     assert(!win.jspdf, 'PDF library stays unloaded until export');
     assert(!doc.querySelector('[data-export="pdf"]').hidden, 'PDF is available in the extension');

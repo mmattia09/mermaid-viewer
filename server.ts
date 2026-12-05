@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // mermaid-viewer — server Bun: statico, sfoglia i file, watch via SSE.
-import { createFileAccess } from './server/files.ts';
+import { createFileAccess, ConflictError } from './server/files.ts';
 import { watchFile } from './watch-file.ts';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
@@ -8,7 +8,8 @@ import { homedir } from 'node:os';
 const HERE = dirname(Bun.fileURLToPath(import.meta.url));
 const PUBLIC = join(HERE, 'public');
 const SIGNATURE = 'mermaid-viewer';
-const { openFile, browse } = createFileAccess([homedir(), '/Volumes', process.cwd()]);
+const { openFile, browse, saveFile } = createFileAccess([homedir(), '/Volumes', process.cwd()]);
+const MAX_SAVE_BYTES = 1_000_000;
 
 const json = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -45,13 +46,40 @@ const target = process.argv[2] ? resolve(process.argv[2]) : null;
 const query = target ? `/?path=${encodeURIComponent(target)}` : '/';
 const basePort = Number(process.env.PORT) || 4321;
 
+/** Editing grafico: scrive solo diagrammi consentiti, dal client della stessa origine. */
+async function save(req: Request) {
+  if (!req.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
+    return json({ error: 'tipo di contenuto non consentito' }, 415);
+  }
+  const declared = Number(req.headers.get('content-length'));
+  if (declared > MAX_SAVE_BYTES) return json({ error: 'richiesta troppo grande' }, 413);
+  const body = await req.text();
+  if (body.length > MAX_SAVE_BYTES) return json({ error: 'richiesta troppo grande' }, 413);
+  let data: { path?: unknown; text?: unknown; expected?: unknown };
+  try { data = JSON.parse(body); } catch { return json({ error: 'JSON non valido' }, 400); }
+  if (typeof data?.path !== 'string' || typeof data.text !== 'string' || typeof data.expected !== 'string') {
+    return json({ error: 'parametri mancanti' }, 400);
+  }
+  try {
+    return json(await saveFile(data.path, data.text, data.expected));
+  } catch (e) {
+    if (e instanceof ConflictError) return json({ error: e.message }, 409);
+    return json({ error: (e as Error).message }, 404);
+  }
+}
+
 function routes(req: Request) {
   const url = new URL(req.url);
   const p = url.pathname;
-  if (req.method !== 'GET') return new Response('metodo non consentito', { status: 405 });
   const origin = req.headers.get('origin');
-  if (origin && origin !== url.origin) return new Response('origine non consentita', { status: 403 });
   if (!['localhost', '127.0.0.1'].includes(url.hostname)) return new Response('host non consentito', { status: 403 });
+  if (req.method === 'POST' && p === '/api/save') {
+    // Le scritture richiedono sempre l'origine dell'app: niente CSRF da altre pagine.
+    if (origin !== url.origin) return new Response('origine non consentita', { status: 403 });
+    return save(req);
+  }
+  if (req.method !== 'GET') return new Response('metodo non consentito', { status: 405 });
+  if (origin && origin !== url.origin) return new Response('origine non consentita', { status: 403 });
   const arg = url.searchParams.get('path');
 
   if (p === '/api/ping') return json({ app: SIGNATURE });

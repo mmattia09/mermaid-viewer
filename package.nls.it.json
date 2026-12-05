@@ -2,5 +2,8 @@
   "command": "Apri anteprima a lato",
   "engine": "Motore predefinito per le nuove anteprime.",
   "responsive": "Adatta il diagramma alla larghezza del pannello.",
-  "description": "Anteprima Mermaid live con pan, zoom ed export SVG/PNG/PDF"
+  "description": "Anteprima Mermaid live con pan, zoom, modifica visuale dei flowchart ed export SVG/PNG/PDF",
+  "mode": "Modalità predefinita delle nuove anteprime: sola lettura oppure modifica dei flowchart dall’anteprima.",
+  "modeRead": "Sola lettura: solo pan, zoom ed export.",
+  "modeEdit": "Modifica: cambia i flowchart dall’anteprima; le modifiche vanno nel documento aperto."
 }

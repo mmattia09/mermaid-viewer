@@ -5,6 +5,7 @@ import { renderDiagram } from './renderers.js';
 import { createExporter } from './exporter.js';
 import { createViewport } from './viewport.js';
 import { createFileBrowser } from './file-browser.js';
+import { createVisualEditor } from './visual-editor.js';
 import { createStorage, readPreferences, normalizePreference } from './preferences.js';
 import { latestTask } from './async.js';
 import { themes } from './themes.js';
@@ -32,7 +33,9 @@ const state = {
 const viewport = createViewport({
   stage, canvas, zoomLabel, getSettings: () => state,
   onResize(fresh) { state.fresh = fresh; render(); },
+  isInteractive: (event) => editor?.isInteractive(event) ?? false,
 });
+let editor;
 
 /* ------------------------------------------------------------------ tema */
 
@@ -83,17 +86,19 @@ const renderQueue = latestTask(async (snapshot, current) => {
       else viewport.fit();
       state.fresh = false;
     } else viewport.applyView();
+    editor?.refresh();
   } catch (error) {
     if (!current()) return;
     errBox.hidden = false;
     errBox.textContent = (error?.message ?? String(error)).trim();
+    editor?.refresh();
   }
 });
 function render() {
   if (!state.source.trim()) {
     renderQueue.invalidate();
     canvas.replaceChildren(); errBox.hidden = true;
-    $('#drop').classList.remove('hide'); return;
+    $('#drop').classList.remove('hide'); editor?.refresh(); return;
   }
   return renderQueue.request({ source: prepare(state.source), options: {
     engine: state.engine, responsive: state.responsive,
@@ -104,6 +109,7 @@ function render() {
 /* ------------------------------------------------------------- pan e zoom */
 
 addEventListener('keydown', (e) => {
+  if (!files?.isOpen && editor?.handleKey(e)) return;
   if (e.key === 'Escape') { files?.close(); closeMenus(true); return; }
   if (e.target.matches('input, select, textarea')) return;
   if (!vscode && (e.metaKey || e.ctrlKey) && e.key === 'o') { e.preventDefault(); files?.open(); return; }
@@ -113,6 +119,7 @@ addEventListener('keydown', (e) => {
   else if (k === '-' || k === '_') viewport.centerZoom(1 / 1.2);
   else if (k === '0') viewport.centerActual();
   else if (k === 'f' || k === 'F') viewport.fit();
+  else if (k === 'e' || k === 'E') editor.setEnabled(!editor.enabled, { user: true });
 });
 
 /* ----------------------------------------------------------------- toast */
@@ -151,12 +158,66 @@ function setLive(on, pulse = false) {
 
 const files = vscode ? null : createFileBrowser({
   stage, storage, setSource, getSource: () => state.source, setLive, errBox,
+  onWritableChange(writable) { editHistory.undo.length = editHistory.redo.length = 0; editor?.setReadOnly(!writable); },
 });
 // A VS Code preview accepts documents only from its host editor.
 if (vscode) {
   stage.addEventListener('dragover', event => event.preventDefault());
   stage.addEventListener('drop', event => event.preventDefault());
 }
+
+/* ------------------------------------------------------- editing grafico */
+
+/** Browser: scrittura tramite server con controllo del contenuto; cronologia locale. */
+const editHistory = { undo: [], redo: [] };
+async function browserStep(from, to, backwards) {
+  const entry = from.at(-1);
+  if (!entry) return;
+  const [expected, target] = backwards ? [entry.after, entry.before] : [entry.before, entry.after];
+  if (state.source !== expected) { from.length = 0; toast(t('editHistoryStale')); return; }
+  try {
+    await files.save(target, expected);
+    from.pop(); to.push(entry);
+    setSource(target);
+  } catch (error) { toast(editor.messageFor(error)); }
+}
+const browserHost = {
+  readOnly: true,
+  async apply({ text, next }) {
+    await files.save(next, text);
+    editHistory.undo.push({ before: text, after: next });
+    editHistory.redo.length = 0;
+    setSource(next);
+  },
+  undo: () => browserStep(editHistory.undo, editHistory.redo, true),
+  redo: () => browserStep(editHistory.redo, editHistory.undo, false),
+};
+
+/** VS Code: l'host applica un WorkspaceEdit, quindi undo/redo restano quelli dell'editor. */
+let documentVersion = null;
+let editRequest = 0;
+const pendingEdits = new Map();
+const vscodeHost = {
+  readOnly: false,
+  apply({ edits }) {
+    return new Promise((resolve, reject) => {
+      const id = ++editRequest;
+      pendingEdits.set(id, { resolve, reject });
+      vscode.postMessage({ type: 'edit', id, version: documentVersion, edits });
+    });
+  },
+  undo: () => vscode.postMessage({ type: 'undo' }),
+  redo: () => vscode.postMessage({ type: 'redo' }),
+};
+
+editor = createVisualEditor({
+  stage, canvas, switcher: $('#modeSwitch'), bar: $('#editBar'),
+  getSource: () => state.source, host: vscode ? vscodeHost : browserHost, toast,
+  onModeChange(editing) {
+    state.mode = editing ? 'edit' : 'read';
+    storage.setItem('mv-mode', state.mode);
+  },
+});
 
 /* ---------------------------------------------------------------- export */
 
@@ -246,6 +307,7 @@ function applyLanguage() {
   translateUI();
   if (!state.name) { fileLabel.textContent = t('noDiagram'); fileLabel.title = t('noFile'); }
   files?.drawRecents();
+  editor.refresh();
 }
 languageSelect.onchange = () => { storage.setItem('mv-language', languageSelect.value); applyLanguage(); };
 addEventListener('languagechange', () => { if (!vscode) { hostLanguage = navigator.language; applyLanguage(); } });
@@ -256,6 +318,7 @@ $('#engine').value = state.engine;
 $('#responsive').checked = state.responsive;
 $('#md').checked = state.markdown;
 themeSel.value = state.theme;
+editor.setEnabled(state.mode === 'edit');
 applyChrome();
 viewport.applyView();
 
@@ -265,12 +328,21 @@ if (vscode) {
     .observe(document.body, { attributes: true, attributeFilter: ['class'] });
   let defaults;
   addEventListener('message', ({ data }) => {
+    if (data?.type === 'editResult' && pendingEdits.has(data.id)) {
+      const { resolve, reject } = pendingEdits.get(data.id);
+      pendingEdits.delete(data.id);
+      if (data.ok) resolve(); else reject(Object.assign(new Error(data.error || 'edit failed'), { code: data.code }));
+      return;
+    }
     if (data?.type !== 'document' || typeof data.text !== 'string') return;
+    documentVersion = data.version ?? null;
     const nextDefaults = JSON.stringify(data.settings);
     if (defaults !== nextDefaults) {
       const initial = defaults === undefined;
       state.engine = initial && storage.getItem('mv-engine') ? state.engine : normalizePreference('engine', data.settings?.engine);
       state.responsive = initial && storage.getItem('mv-responsive') !== null ? state.responsive : normalizePreference('responsive', data.settings?.responsive);
+      state.mode = initial && storage.getItem('mv-mode') ? state.mode : normalizePreference('mode', data.settings?.mode);
+      editor.setEnabled(state.mode === 'edit');
       resetFraming();
       $('#engine').value = state.engine; $('#responsive').checked = state.responsive;
       defaults = nextDefaults;

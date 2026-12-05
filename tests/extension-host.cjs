@@ -26,7 +26,24 @@ exports.run = async () => {
   await new Promise(resolve => setTimeout(resolve, 300));
   await vscode.commands.executeCommand('mermaidViewer.openPreview', doc.uri);
   assert.equal(vscode.window.tabGroups.all.flatMap(group => group.tabs).filter(tab => tab.input instanceof vscode.TabInputWebview).length, 1);
+  // Visual editing: preview patches become WorkspaceEdits on the open document.
+  const { applyDocumentEdits, runDocumentHistory } = require('../extension/document-edits.cjs');
+  const { applyOperation } = await import(require('node:url').pathToFileURL(path.resolve(__dirname, '../public/editing/patch.js')).href);
+  const before = doc.getText();
+  const { edits, text: expected } = applyOperation(before, { type: 'renameNode', id: 'C', label: 'Pele (edited)' });
+  assert.deepEqual(await applyDocumentEdits(vscode, doc, { version: doc.version - 1, edits }), { ok: false, code: 'conflict' });
+  assert.deepEqual(await applyDocumentEdits(vscode, doc, { version: doc.version, edits: [{ start: -1, end: 2, text: '' }] }), { ok: false, code: 'invalid' });
+  assert.equal(doc.getText(), before, 'Rejected patches leave the document untouched');
+  assert.deepEqual(await applyDocumentEdits(vscode, doc, { version: doc.version, edits }), { ok: true });
+  assert.equal(doc.getText(), expected, 'Patch applied to the unsaved document');
+  const previewPanel = { viewColumn: vscode.ViewColumn.Two, reveal() { this.revealed = true; } };
+  await runDocumentHistory(vscode, doc, 'undo', previewPanel);
+  assert.equal(doc.getText(), before, 'Editor undo reverts the preview edit');
+  await runDocumentHistory(vscode, doc, 'redo', previewPanel);
+  assert.equal(doc.getText(), expected, 'Editor redo reapplies the preview edit');
+  assert.ok(previewPanel.revealed, 'Focus returns to the preview after undo/redo');
   await vscode.window.tabGroups.close(preview);
+  await vscode.window.showTextDocument(doc);
   await vscode.commands.executeCommand('workbench.action.files.revert');
-  console.log('VS Code: activation, side preview, unsaved edit, reuse and disposal passed');
+  console.log('VS Code: activation, side preview, unsaved edit, visual edit with undo/redo, reuse and disposal passed');
 };

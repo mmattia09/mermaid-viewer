@@ -7,6 +7,8 @@ const schema = {
   language: { fallback: 'auto', values: ['auto', ...Object.keys(languages)] },
   responsive: { fallback: true },
   markdown: { fallback: true },
+  // Sola lettura come prima dell'editing grafico; la modifica va scelta esplicitamente.
+  mode: { fallback: 'read', values: ['read', 'edit'] },
 };
 
 /** Storage failures must not prevent previews in private browsing or a webview. */
