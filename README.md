@@ -187,6 +187,8 @@ In edit mode, nodes and edges highlight on hover. Selecting one shows a small
 toolbar beside it and, for nodes, four **+** handles. The toolbar sits on the side
 across the flow, so the parent and children stay visible.
 
+![Edit mode: a selected node with its toolbar and + handles](docs/images/visual-editing.jpg)
+
 | Action | Result in the source |
 |---|---|
 | Double click or `F2` | Rename in place: the editor covers the node with its font and size (`A[Label]`, keeping quotes or Markdown backticks). `Enter` or a click outside confirms, `Esc` cancels |
