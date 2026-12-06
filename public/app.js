@@ -34,6 +34,7 @@ const viewport = createViewport({
   stage, canvas, zoomLabel, getSettings: () => state,
   onResize(fresh) { state.fresh = fresh; render(); },
   isInteractive: (event) => editor?.isInteractive(event) ?? false,
+  onChange: () => editor?.onViewChange(),
 });
 let editor;
 
@@ -144,7 +145,7 @@ function setSource(text, name, { reset = false } = {}) {
     fileLabel.classList.add('loaded');
     document.title = `${name} — mermaid-viewer`;
   }
-  if (reset) state.fresh = true;
+  if (reset) { state.fresh = true; editor?.resetMotion(); }
   render();
 }
 
@@ -211,8 +212,10 @@ const vscodeHost = {
 };
 
 editor = createVisualEditor({
-  stage, canvas, switcher: $('#modeSwitch'), bar: $('#editBar'),
+  stage, canvas, switcher: $('#modeSwitch'), bar: $('#editBar'), viewport,
   getSource: () => state.source, host: vscode ? vscodeHost : browserHost, toast,
+  // In VS Code la selezione evidenzia la sua riga nel sorgente.
+  onReveal: range => vscode?.postMessage({ type: 'reveal', range }),
   onModeChange(editing) {
     state.mode = editing ? 'edit' : 'read';
     storage.setItem('mv-mode', state.mode);
@@ -331,9 +334,12 @@ if (vscode) {
     if (data?.type === 'editResult' && pendingEdits.has(data.id)) {
       const { resolve, reject } = pendingEdits.get(data.id);
       pendingEdits.delete(data.id);
+      // Il testo aggiornato arriva con la risposta: la modifica successiva parte già da lì.
+      if (data.ok && typeof data.text === 'string') { documentVersion = data.version ?? documentVersion; setSource(data.text); }
       if (data.ok) resolve(); else reject(Object.assign(new Error(data.error || 'edit failed'), { code: data.code }));
       return;
     }
+    if (data?.type === 'cursor') { editor.highlightOffset(data.offset); return; }
     if (data?.type !== 'document' || typeof data.text !== 'string') return;
     documentVersion = data.version ?? null;
     const nextDefaults = JSON.stringify(data.settings);

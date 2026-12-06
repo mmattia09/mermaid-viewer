@@ -1,5 +1,5 @@
 /** Pan, zoom and resize behavior shared by browser and VS Code. */
-export function createViewport({ stage, canvas, zoomLabel, getSettings, onResize, isInteractive = () => false }) {
+export function createViewport({ stage, canvas, zoomLabel, getSettings, onResize, isInteractive = () => false, onChange = () => {} }) {
   let view = { x: 0, y: 0, k: 1 };
   let framing = 'fit';
   const GRID = 24;
@@ -24,6 +24,16 @@ export function createViewport({ stage, canvas, zoomLabel, getSettings, onResize
     canvas.style.transform = `translate(${x}px, ${y}px) scale(${k})`;
     zoomLabel.textContent = `${Math.round(k * 100)}%`;
     applyGrid(x, y, k);
+    onChange(view);
+  }
+
+  /** Sposta la vista di (dx, dy) pixel dello schermo, es. per tenere fermo un nodo dopo un relayout. */
+  function shiftBy(dx, dy) {
+    if (!dx && !dy) return;
+    framing = 'manual';
+    view.x += dx;
+    view.y += dy;
+    applyView();
   }
 
   function svgSize() {
@@ -126,7 +136,8 @@ export function createViewport({ stage, canvas, zoomLabel, getSettings, onResize
   }).observe(stage);
 
   return {
-    fit, centerActual, centerZoom, applyView,
+    fit, centerActual, centerZoom, applyView, shiftBy,
+    get scale() { return view.k; },
     get framing() { return framing; },
     set framing(value) { framing = value; },
   };
