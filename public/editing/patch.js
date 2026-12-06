@@ -10,9 +10,21 @@
  * webview di VS Code e può usarlo qualunque altro editor.
  */
 
-import { EditError, SHAPES, parseFlowchart, nodeDefinition } from './flowchart.js';
+import { EditError, SHAPES, parseFlowchart, nodeDefinition, nodeStyle, normalizeDirection, edgeType } from './flowchart.js';
 
-export { EditError, SHAPES, parseFlowchart, describeFlowchart, isValidNodeId } from './flowchart.js';
+export { EditError, SHAPES, parseFlowchart, describeFlowchart, locateInFlowchart, isValidNodeId } from './flowchart.js';
+
+/** Tipi di arco offerti: operatore semplice e forma con etichetta in linea. */
+export const EDGE_TYPES = {
+  arrow: { op: '-->', open: '--', close: '-->' },
+  open: { op: '---', open: '--', close: '---' },
+  dotted: { op: '-.->', open: '-.', close: '.->' },
+  thick: { op: '==>', open: '==', close: '==>' },
+  circle: { op: '--o', open: '--', close: '--o' },
+  cross: { op: '--x', open: '--', close: '--x' },
+};
+
+export const DIRECTIONS = ['TB', 'LR', 'BT', 'RL'];
 
 /** Applica le sostituzioni dall'ultima alla prima. */
 export function applyEdits(text, edits) {
@@ -43,6 +55,11 @@ const OPERATIONS = {
   connectNodes: (text, { from, to }) => connectNodes(text, from, to),
   deleteEdge: (text, { id }) => deleteEdge(text, id),
   reverseEdge: (text, { id }) => reverseEdge(text, id),
+  addParentNode: (text, { to, label }) => addParentNode(text, to, label),
+  addSiblingNode: (text, { of, label }) => addSiblingNode(text, of, label),
+  setEdgeType: (text, { id, edgeType: kind }) => setEdgeType(text, id, kind),
+  setDirection: (text, { direction }) => setDirection(text, direction),
+  setNodeStyle: (text, { id, style }) => setNodeStyle(text, id, style),
 };
 
 /* ------------------------------------------------------------- utilità */
@@ -307,6 +324,96 @@ export function addConnectedNode(text, from, label) {
   const anchor = anchorIn(model, [from]);
   const { position, edit } = anchor ? insertAfter(model, anchor, line) : appendRoot(model, line);
   return { edits: [edit, ...linkStylesAfterInsertion(model, edgesBefore(model, position))], selection: { kind: 'node', id } };
+}
+
+/** Nuovo nodo che punta a `to`: compare prima di lui nel flusso. */
+export function addParentNode(text, to, label) {
+  const model = load(text);
+  requireNode(model, to);
+  const value = cleanLabel(label);
+  if (!value) throw new EditError('empty-label');
+  const id = freshId(model);
+  const line = `${id}[${encodeNodeLabel(value, null)}] --> ${to}`;
+  const anchor = anchorIn(model, [to]);
+  const { position, edit } = anchor ? insertAfter(model, anchor, line) : appendRoot(model, line);
+  return { edits: [edit, ...linkStylesAfterInsertion(model, edgesBefore(model, position))], selection: { kind: 'node', id } };
+}
+
+/**
+ * Nuovo nodo allo stesso livello di `of`: figlio del suo primo genitore, nello
+ * stesso blocco di `of`. Senza genitori diventa un nodo isolato accanto a lui.
+ */
+export function addSiblingNode(text, of, label) {
+  const model = load(text);
+  requireNode(model, of);
+  const value = cleanLabel(label);
+  if (!value) throw new EditError('empty-label');
+  const id = freshId(model);
+  const parent = model.edges.find(edge => edge.to === of && edge.from !== of)?.from;
+  const node = `${id}[${encodeNodeLabel(value, null)}]`;
+  const anchor = anchorIn(model, [of]);
+  const place = line => (anchor ? insertAfter(model, anchor, line) : appendRoot(model, line));
+  const selection = { kind: 'node', id };
+  if (!parent) return { edits: [place(node).edit], selection };
+  if (anchorIn(model, [of, parent])) {
+    const { position, edit } = place(`${parent} --> ${node}`);
+    return { edits: [edit, ...linkStylesAfterInsertion(model, edgesBefore(model, position))], selection };
+  }
+  // Genitore in un altro sottografo: citarlo qui lo sposterebbe (Mermaid). Il nodo
+  // nasce nel blocco del fratello e l'arco va al livello principale, in fondo.
+  const defined = place(node).edit;
+  const edge = appendRoot(model, `${parent} --> ${id}`).edit;
+  if (defined.start === edge.start) return { edits: [{ ...defined, text: defined.text + edge.text }], selection };
+  return { edits: [defined, edge], selection };
+}
+
+/** Cambia solo l'operatore dell'arco, conservando etichetta, id e marcatore iniziale. */
+export function setEdgeType(text, id, kind) {
+  const model = load(text);
+  const edge = requireEdge(model, id);
+  const type = EDGE_TYPES[kind];
+  if (!type) throw new EditError('unknown-edge-type', { type: kind });
+  const link = edge.statement.links[edge.link];
+  const selection = { kind: 'edge', index: edge.index };
+  if (edgeType(link) === kind) return { edits: [], selection };
+  // Un arco bidirezionale resta tale con la punta corrispondente; un tratto senza punta non ne ha.
+  const start = link.startMarker ? { arrow: '<', circle: 'o', cross: 'x', dotted: '<', thick: '<', open: '' }[kind] : '';
+  if (link.label?.form === 'inline') {
+    return { edits: [
+      { start: link.opStart, end: link.opEnd, text: `${start}${type.open}` },
+      { start: link.label.closeStart, end: link.end, text: type.close },
+    ], selection };
+  }
+  return { edits: [{ start: link.opStart, end: link.opEnd, text: `${start}${type.op}` }], selection };
+}
+
+/** Direzione del diagramma nell'intestazione (`flowchart LR`). */
+export function setDirection(text, direction) {
+  const model = load(text);
+  if (!DIRECTIONS.includes(direction)) throw new EditError('unknown-direction', { direction });
+  const { header } = model;
+  if (normalizeDirection(header.direction) === direction && header.direction) return { edits: [], selection: null };
+  const keyword = header.start + header.keyword.length;
+  if (!header.direction) return { edits: [{ start: keyword, end: keyword, text: ` ${direction}` }], selection: null };
+  const start = text.lastIndexOf(header.direction, header.end);
+  return { edits: [{ start, end: start + header.direction.length, text: direction }], selection: null };
+}
+
+/** Stile di un nodo tramite `style id ...`; con `null` o stringa vuota lo toglie. */
+export function setNodeStyle(text, id, style) {
+  const model = load(text);
+  requireNode(model, id);
+  const value = String(style ?? '').trim();
+  if (/[\n;]/.test(value)) throw new EditError('invalid-style');
+  const existing = model.references.filter(stmt => stmt.kind === 'style' && stmt.ids[0]?.id === id);
+  const selection = { kind: 'node', id };
+  if (!value) return { edits: mergeLineRemovals(existing.map(stmt => removeStatement(text, stmt))), selection };
+  const last = nodeStyle(model, id);
+  if (last?.propsStart !== undefined) {
+    if (text.slice(last.propsStart, last.end) === value) return { edits: [], selection };
+    return { edits: [{ start: last.propsStart, end: last.end, text: value }], selection };
+  }
+  return { edits: [appendRoot(model, `style ${id} ${value}`).edit], selection };
 }
 
 export function connectNodes(text, from, to) {

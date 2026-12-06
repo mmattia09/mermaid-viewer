@@ -5,6 +5,7 @@ import {
   applyOperation, applyEdits, parseFlowchart, describeFlowchart, EditError,
   renameNode, setNodeShape, setEdgeLabel, addNode, addConnectedNode, connectNodes,
   deleteNode, deleteEdge, reverseEdge,
+  locateInFlowchart,
 } from '../public/editing/patch.js';
 
 /* Mermaid's real parser checks every edited source and the edge ids it assigns. */
@@ -250,6 +251,84 @@ test('Windows line endings are preserved', async () => {
   expect(run(source, { type: 'addConnectedNode', from: 'A', label: 'N' })).toBe('flowchart TD\r\n  A --> X\r\n  A --> N1[N]\r\n  X --> B\r\n  C');
   expect(run(source, { type: 'connectNodes', from: 'C', to: 'A' })).toBe(source + '\r\n  C --> A');
   expect(run(source, { type: 'renameNode', id: 'X', label: 'x' })).toBe(source.replace('A --> X', 'A --> X[x]'));
+});
+
+test('edge types change only the operator, in pipe and inline forms', async () => {
+  const source = 'flowchart LR\n  A -->|x| B\n  A -- y --> C\n  A <--> D\n  A e1@--> E';
+  const expected = {
+    open: ['A ---|x| B', 'A -- y --- C', 'A --- D', 'A e1@--- E'],
+    dotted: ['A -.->|x| B', 'A -. y .-> C', 'A <-.-> D', 'A e1@-.-> E'],
+    thick: ['A ==>|x| B', 'A == y ==> C', 'A <==> D', 'A e1@==> E'],
+    circle: ['A --o|x| B', 'A -- y --o C', 'A o--o D', 'A e1@--o E'],
+    cross: ['A --x|x| B', 'A -- y --x C', 'A x--x D', 'A e1@--x E'],
+  };
+  const ids = ['L_A_B_0', 'L_A_C_0', 'L_A_D_0', 'e1'];
+  for (const [type, lines] of Object.entries(expected)) {
+    let out = source;
+    for (const id of ids) out = run(out, { type: 'setEdgeType', id, edgeType: type });
+    expect(out.split('\n').slice(1).map(line => line.trim())).toEqual(lines);
+    const model = await valid(out);
+    expect(Object.values(describeFlowchart(out).edges).every(edge => edge.type === type)).toBe(true);
+    expect(model.edges.map(e => e.id)).toEqual(ids);
+  }
+  expect(applyOperation(source, { type: 'setEdgeType', id: 'L_A_B_0', edgeType: 'arrow' }).edits).toEqual([]);
+  expect(() => applyOperation(source, { type: 'setEdgeType', id: 'L_A_B_0', edgeType: 'wavy' })).toThrow('unknown-edge-type');
+});
+
+test('direction and node colours are single, reversible statements', async () => {
+  expect(run('flowchart LR\n  A --> B', { type: 'setDirection', direction: 'TB' })).toBe('flowchart TB\n  A --> B');
+  expect(run('graph TD;A-->B', { type: 'setDirection', direction: 'RL' })).toBe('graph RL;A-->B');
+  expect(run('%% c\nflowchart\n  A', { type: 'setDirection', direction: 'BT' })).toBe('%% c\nflowchart BT\n  A');
+  expect(applyOperation('graph TD\n A', { type: 'setDirection', direction: 'TB' }).edits).toEqual([]);
+  expect(describeFlowchart('graph TD\n A').direction).toBe('TB');
+  const source = 'flowchart LR\n  A --> B\n';
+  const blue = run(source, { type: 'setNodeStyle', id: 'A', style: 'fill:#dbeafe,stroke:#2563eb,color:#1e3a8a' });
+  expect(blue).toBe('flowchart LR\n  A --> B\n  style A fill:#dbeafe,stroke:#2563eb,color:#1e3a8a\n');
+  expect(describeFlowchart(blue).nodes.A.style).toBe('fill:#dbeafe,stroke:#2563eb,color:#1e3a8a');
+  const red = run(blue, { type: 'setNodeStyle', id: 'A', style: 'fill:#fee2e2' });
+  expect(red).toBe(blue.replace('fill:#dbeafe,stroke:#2563eb,color:#1e3a8a', 'fill:#fee2e2'));
+  expect(run(red, { type: 'setNodeStyle', id: 'A', style: null })).toBe(source);
+  for (const out of [blue, red]) await valid(out);
+  expect(() => applyOperation(source, { type: 'setNodeStyle', id: 'A', style: 'fill:#fff\n  click A x' })).toThrow('invalid-style');
+});
+
+test('parents and siblings keep subgraph membership unchanged', async () => {
+  const source = `flowchart LR
+  subgraph S
+    B --> C
+  end
+  subgraph T
+    D
+  end
+  B --> D`;
+  const parent = applyOperation(source, { type: 'addParentNode', to: 'C', label: 'Before' });
+  expect(parent.text).toContain('    B --> C\n    N1[Before] --> C\n  end');
+  const sibling = applyOperation(source, { type: 'addSiblingNode', of: 'C', label: 'Next' });
+  expect(sibling.text).toContain('    B --> C\n    B --> N1[Next]\n  end');
+  // B lives in S: citing it inside T would move it there, so the edge goes to the root.
+  const across = run(source, { type: 'addSiblingNode', of: 'D', label: 'Other' });
+  expect(across).toBe(source.replace('    D\n', '    D\n    N1[Other]\n') + '\n  B --> N1');
+  const lone = run('flowchart LR\n  X', { type: 'addSiblingNode', of: 'X', label: 'Y' });
+  expect(lone).toBe('flowchart LR\n  X\n  N1[Y]');
+  for (const out of [parent.text, sibling.text, across, lone]) await valid(out);
+  const membership = async text => Object.fromEntries((await mermaid.mermaidAPI.getDiagramFromText(text)).db.getSubGraphs().map(s => [s.id, [...s.nodes].sort()]));
+  expect(await membership(across)).toEqual({ S: ['B', 'C'], T: ['D', 'N1'] });
+  expect(await membership(sibling.text)).toEqual({ S: ['B', 'C', 'N1'], T: ['D'] });
+});
+
+test('source ranges and cursor lookup link the editor to the preview', () => {
+  const source = 'flowchart LR\n  A[Start] -->|go| B\n  B --> C\n  style C fill:#fff';
+  const info = describeFlowchart(source);
+  expect(source.slice(info.nodes.A.range.start, info.nodes.A.range.end)).toBe('A[Start]');
+  expect(source.slice(info.edges.L_A_B_0.range.start, info.edges.L_A_B_0.range.end)).toBe('A[Start] -->|go| B');
+  expect(info.nodes.B.incoming).toEqual(['A']);
+  expect(info.nodes.B.outgoing).toEqual(['C']);
+  expect(locateInFlowchart(source, source.indexOf('Start'))).toEqual({ kind: 'node', id: 'A' });
+  expect(locateInFlowchart(source, source.indexOf('go'))).toEqual({ kind: 'edge', id: 'L_A_B_0' });
+  expect(locateInFlowchart(source, source.indexOf('B --> C') + 3)).toEqual({ kind: 'edge', id: 'L_B_C_0' });
+  expect(locateInFlowchart(source, source.indexOf('style'))).toEqual({ kind: 'node', id: 'C' });
+  expect(locateInFlowchart(source, 3)).toBeNull();
+  expect(locateInFlowchart('pie\n "a": 1', 2)).toBeNull();
 });
 
 test('other diagrams and unknown syntax stay read-only', () => {
