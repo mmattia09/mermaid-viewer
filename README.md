@@ -154,7 +154,7 @@ are disabled.
 | `+`, `−` | Zoom |
 | `0`, percentage button | Center at 100% |
 | `F`, double click, Fit and center | Fit to the viewport |
-| `E`, eye / pencil buttons | Switch between read-only and edit mode |
+| `E`, eye / pencil buttons | Switch between read-only and edit mode (edit-mode shortcuts: `?`) |
 | Cmd/Ctrl + O | Open a file (browser only) |
 
 Empty source clears the preview. A rendering error keeps the last valid diagram
@@ -183,15 +183,36 @@ sets the mode for new previews:
 }
 ```
 
+In edit mode, nodes and edges highlight on hover. Selecting one shows a small
+toolbar beside it and, for nodes, four **+** handles. The toolbar sits on the side
+across the flow, so the parent and children stay visible.
+
 | Action | Result in the source |
 |---|---|
-| Double click a node | Edit its label inline (`A[Label]`, keeping quotes or Markdown backticks) |
+| Double click or `F2` | Rename in place: the editor covers the node with its font and size (`A[Label]`, keeping quotes or Markdown backticks). `Enter` or a click outside confirms, `Esc` cancels |
 | Double click an edge | Add, change or remove its label (`-->\|label\|` or `-- label -->`) |
-| Select a node | **Add connected node**, **Shape** (14 delimiter shapes), **Delete node** with its edges |
-| Shift-click two nodes | **Connect** them with `A --> B` |
-| Select an edge | **Reverse** or **Delete** it |
-| `Enter` / `F2`, `Delete`, `Esc` | Edit label, delete, clear selection |
+| Click a **+** handle | Add a child (downstream side), a parent (upstream side) or a sibling (the other sides), then rename it right away |
+| Drag a **+** handle onto a node | Connect the two nodes (`A --> B`); dropped in empty space it adds a node |
+| Node toolbar | Rename, **Shape** (visual picker, 14 shapes), **Color** (`style A fill:…`), add child, delete with its edges |
+| Edge toolbar | Label, **Arrow type** (`-->`, `---`, `-.->`, `==>`, `--o`, `--x`), reverse, delete |
+| Top bar | Add node, **direction** (`TB`, `LR`, `BT`, `RL`), undo, redo, help |
+| `Tab` / `Shift+Tab` / `Enter` | New child / parent / sibling, mind-map style; `Tab` while renaming confirms and adds the next child |
+| Arrow keys | Move the selection to the nearest node in that direction |
+| `Delete` or `Backspace`, `Esc` | Delete, clear the selection |
+| Shift-click two nodes | Select both, then **Connect** (or `Enter`) |
 | Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z | Undo and redo |
+| `?` | Shortcut panel |
+
+Every change recomputes the layout. The view keeps the edited element (or the
+node a new one was added to) in place, the selection survives, and nodes glide
+from their old to their new positions; with `prefers-reduced-motion` only the
+view anchoring remains. Changing the direction refits the view instead. Actions
+that cannot apply to an element (nodes with `@{ … }` metadata, edges inside
+`A & B --> C & D` groups) are disabled in its toolbar with an **Edit in source**
+note; errors appear next to the element. Colors use light fills with dark text
+so they stay readable in light and dark themes. In responsive mode Pele may
+rotate the layout to fit narrow panels: the handles follow the drawn direction,
+while the direction buttons change the one written in the source.
 
 Patches only replace the affected statement, plus any `class`, `style`, `click`
 or `linkStyle` lines that reference it: comments, `%%{init}%%` directives,
@@ -205,7 +226,10 @@ in the SVG, and the parser assigns edge ids (`L_A_B_0`, or `e1@-->`) the same wa
 - **VS Code**: the preview sends the patch to the extension, which applies a
   `WorkspaceEdit` only if the document version is unchanged. The file stays
   unsaved; Undo and Redo in the preview run the editor's own commands, so
-  `Cmd/Ctrl+Z` in the file undoes the same steps.
+  `Cmd/Ctrl+Z` in the file undoes the same steps. Selecting a node or edge
+  highlights its text in the editor and scrolls it into view without moving your
+  cursor; moving the cursor in the source highlights the matching element in the
+  preview.
 - **Browser app**: only files opened with **Open…** or a path can be edited.
   `POST /api/save` accepts same-origin JSON requests on `127.0.0.1`/`localhost`,
   writes only `.mmd`/`.mermaid` files inside the allowed roots (real paths are
@@ -223,8 +247,12 @@ source. Node positions, edge routes and subgraph layout cannot be set by hand.
 
 The patch module (`public/editing/`) is plain JavaScript with no DOM, VS Code or
 Bun dependency, so other hosts can reuse it: `describeFlowchart(text)` returns
-nodes and edges, and `applyOperation(text, { type, … })` returns the edits and
-the new text.
+nodes, edges, direction and source ranges, `locateInFlowchart(text, offset)`
+finds the element at a cursor, and `applyOperation(text, { type, … })` returns
+the edits and the new text. Operations: `renameNode`, `setEdgeLabel`, `addNode`,
+`addConnectedNode`, `addParentNode`, `addSiblingNode`, `connectNodes`,
+`deleteNode`, `deleteEdge`, `reverseEdge`, `setNodeShape`, `setNodeStyle`,
+`setEdgeType`, `setDirection`.
 
 ## Development and verification
 
@@ -256,9 +284,12 @@ bun run vendor              # regenerate local assets from lockfile versions
 The frontend is plain JavaScript. `public/app.js` coordinates the UI;
 `viewport.js` owns pan, zoom and resize behavior; `file-browser.js` owns browser
 file access; `exporter.js` captures immutable export inputs; `preferences.js`
-validates persisted settings. `visual-editor.js` owns edit mode, selection and
-the inline label editor; `editing/flowchart.js` reads flowchart sources with text
-ranges and `editing/patch.js` turns operations into minimal edits. `async.js` coalesces superseded preview requests
+validates persisted settings. `visual-editor.js` owns edit mode, selection,
+keyboard and the in-place editor; `visual-editor/dom.js` maps SVG elements to
+source ids, `visual-editor/motion.js` anchors the view and animates relayouts, and
+`visual-editor/controls.js` builds toolbars, pickers and the help panel.
+`editing/flowchart.js` reads flowchart sources with text ranges and
+`editing/patch.js` turns operations into minimal edits. `async.js` coalesces superseded preview requests
 and shares retryable library loads. `public/renderers.js` isolates the engines and
 serializes Mermaid, whose configuration is global. Outdated render results are
 ignored. `public/i18n.js` handles locale selection and explicit `data-i18n` bindings;
@@ -269,7 +300,8 @@ use `package.nls*.json`, and host messages use `extension/locales.json`.
 to handle atomic saves and compares contents every 500 ms, including on network
 filesystems. `extension/extension.cjs` registers commands; `panel-registry.cjs` prevents duplicate
 concurrent previews, `preview-panel.cjs` owns panel subscriptions, `document-edits.cjs`
-applies preview patches as versioned `WorkspaceEdit`s, and
+applies preview patches as versioned `WorkspaceEdit`s, `source-sync.cjs` links the
+preview selection and the editor cursor, and
 `webview-html.cjs` constructs the host HTML. The extension hosts the same frontend using local resources,
 CSP, and message transport instead of HTTP/SSE.
 
