@@ -42,6 +42,21 @@ exports.run = async () => {
   await runDocumentHistory(vscode, doc, 'redo', previewPanel);
   assert.equal(doc.getText(), expected, 'Editor redo reapplies the preview edit');
   assert.ok(previewPanel.revealed, 'Focus returns to the preview after undo/redo');
+  // Selection in the preview highlights the source; the editor cursor is sent back to the preview.
+  const { createSourceSync } = require('../extension/source-sync.cjs');
+  const posted = [];
+  const sync = createSourceSync(vscode, doc, message => posted.push(message));
+  const editor = await vscode.window.showTextDocument(doc, { preview: false });
+  const nodeStart = doc.getText().indexOf('C[');
+  const selectionBefore = editor.selection;
+  assert.ok(sync.reveal({ start: nodeStart, end: nodeStart + 5 }), 'A valid range is highlighted');
+  assert.ok(editor.selection.isEqual(selectionBefore), 'Revealing does not move the user cursor');
+  assert.equal(sync.reveal({ start: -1, end: 4 }), false, 'Invalid ranges are ignored');
+  assert.equal(sync.reveal(null), false, 'A null range clears the highlight');
+  editor.selection = new vscode.Selection(doc.positionAt(nodeStart + 1), doc.positionAt(nodeStart + 1));
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.deepEqual(posted.at(-1), { type: 'cursor', offset: nodeStart + 1, version: doc.version }, 'Cursor moves reach the preview');
+  sync.dispose();
   await vscode.window.tabGroups.close(preview);
   await vscode.window.showTextDocument(doc);
   await vscode.commands.executeCommand('workbench.action.files.revert');

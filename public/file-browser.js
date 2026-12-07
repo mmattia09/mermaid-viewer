@@ -8,6 +8,8 @@ export function createFileBrowser({ stage, storage, setSource, getSource, setLiv
   let handleTimer;
   /** Solo i file aperti tramite il server hanno un percorso su cui scrivere. */
   let writablePath = null;
+  /** Testi scritti da qui: il watcher li rimanda, anche dopo una scrittura più recente. */
+  const written = [];
   function setWritable(path) { writablePath = path; onWritableChange(Boolean(path)); }
   let watchGeneration = 0;
   function stopWatching() {
@@ -24,7 +26,15 @@ export function createFileBrowser({ stage, storage, setSource, getSource, setLiv
     stream.onerror = () => setLive(false);
     stream.onmessage = (ev) => {
       const { text } = JSON.parse(ev.data);
-      if (text === getSource()) return;
+      if (text === getSource()) {
+        // Il disco ha raggiunto il nostro stato: le scritture precedenti non torneranno.
+        const reached = written.indexOf(text);
+        if (reached !== -1) written.splice(0, reached + 1);
+        return;
+      }
+      // Eco in ritardo di una nostra scrittura già superata: non deve tornare indietro.
+      const echo = written.indexOf(text);
+      if (echo !== -1) { written.splice(0, echo + 1); return; }
       setSource(text);
       setLive(true, true);
     };
@@ -200,6 +210,8 @@ export function createFileBrowser({ stage, storage, setSource, getSource, setLiv
     const data = await response.json().catch(() => ({}));
     if (response.status === 409) throw Object.assign(new Error(data.error || 'conflict'), { code: 'conflict' });
     if (!response.ok || data.error) throw new Error(data.error || response.statusText);
+    written.push(text);
+    if (written.length > 20) written.shift();
   }
 
   return { open: openPicker, openPath, drawRecents, save, get writable() { return Boolean(writablePath); }, close() { picker.hidden = true; }, get isOpen() { return !picker.hidden; } };

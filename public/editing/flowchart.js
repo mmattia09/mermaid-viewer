@@ -364,7 +364,13 @@ export function parseFlowchart(text) {
         const id = list.split(',')[0];
         ids.push({ id, start: listStart, end: listStart + id.length });
       }
-      const stmt = raw(match[1], { ids, listStart, listEnd: listStart + list.length });
+      const extra = { ids, listStart, listEnd: listStart + list.length };
+      if (match[1] === 'style') {
+        // Proprietà dopo l'id: `style A fill:#fff,stroke:#000`.
+        const lead = /^[ \t]*/.exec(rest.slice(match[0].length))[0].length;
+        extra.propsStart = p + match[0].length + lead;
+      }
+      const stmt = raw(match[1], extra);
       return { stmt, p: lineEndOf(p) };
     }
     if (/^(?:class|style|click)\b/.test(rest)) return { stmt: raw('raw'), p: lineEndOf(p) };
@@ -494,6 +500,56 @@ export function nodeDefinition(model, id) {
   return null;
 }
 
+/** Tipo di arco come lo presenta l'interfaccia. */
+export function edgeType(link) {
+  if (link.kind === 'dotted' || link.kind === 'thick' || link.kind === 'invisible') return link.kind;
+  return { '>': 'arrow', o: 'circle', x: 'cross' }[link.endMarker] ?? 'open';
+}
+
+/** Direzione normalizzata: TD equivale a TB, `<`/`>`/`^`/`v` alle forme estese. */
+export function normalizeDirection(direction) {
+  return { TD: 'TB', '>': 'LR', '<': 'RL', '^': 'BT', v: 'TB' }[direction] ?? direction ?? 'TB';
+}
+
+/** Ultima istruzione `style` di un nodo: è quella che vince. */
+export function nodeStyle(model, id) {
+  let found = null;
+  for (const stmt of model.references) if (stmt.kind === 'style' && stmt.ids[0]?.id === id) found = stmt;
+  return found;
+}
+
+/** Range del testo che rappresenta un nodo o un arco, per evidenziarlo nell'editor. */
+function nodeRange(model, id) {
+  const ref = nodeDefinition(model, id) ?? model.nodes.get(id).refs[0];
+  return { start: ref.start, end: ref.end };
+}
+function edgeRange(edge) {
+  const stmt = edge.statement;
+  return { start: stmt.groups[edge.link].start, end: stmt.groups[edge.link + 1].end };
+}
+
+/** Nodo o arco nel punto `offset` del sorgente (es. il cursore dell'editor). */
+export function locateInFlowchart(text, offset) {
+  const model = parseFlowchart(text);
+  if (!model.ok) return null;
+  for (const stmt of model.statements) {
+    if (stmt.kind !== 'chain' || offset < stmt.start || offset > stmt.end) continue;
+    for (const group of stmt.groups) {
+      for (const ref of group.nodes) if (offset >= ref.start && offset <= ref.end) return { kind: 'node', id: ref.id };
+    }
+    for (const link of stmt.links) {
+      if (offset >= link.start && offset <= link.end && link.edges.length) return { kind: 'edge', id: link.edges[0].id };
+    }
+  }
+  for (const stmt of model.references) {
+    if (offset >= stmt.start && offset <= stmt.end) {
+      const ref = stmt.ids.find(entry => offset >= entry.start && offset <= entry.end) ?? stmt.ids[0];
+      if (ref && model.nodes.has(ref.id)) return { kind: 'node', id: ref.id };
+    }
+  }
+  return null;
+}
+
 /** Riassunto serializzabile per l'interfaccia. */
 export function describeFlowchart(text) {
   const model = parseFlowchart(text);
@@ -501,17 +557,27 @@ export function describeFlowchart(text) {
   const nodes = {};
   for (const [id, node] of model.nodes) {
     const def = nodeDefinition(model, id);
+    const style = nodeStyle(model, id);
     nodes[id] = {
       id,
       label: def ? decodeLabel(text, def.def) : id,
       shape: def ? def.def.shape : 'rect',
       metadata: node.refs.some(ref => ref.metadata),
+      style: style?.propsStart !== undefined ? text.slice(style.propsStart, style.end) : '',
+      range: nodeRange(model, id),
+      incoming: model.edges.filter(edge => edge.to === id).map(edge => edge.from),
+      outgoing: model.edges.filter(edge => edge.from === id).map(edge => edge.to),
     };
   }
   const edges = {};
   for (const edge of model.edges) {
     const link = edge.statement.links[edge.link];
-    edges[edge.id] = { id: edge.id, from: edge.from, to: edge.to, label: link.label ? decodeLabel(text, link.label) : '' };
+    const shared = edge.statement.groups[edge.link].nodes.length > 1 || edge.statement.groups[edge.link + 1].nodes.length > 1;
+    edges[edge.id] = {
+      id: edge.id, from: edge.from, to: edge.to,
+      label: link.label ? decodeLabel(text, link.label) : '',
+      type: edgeType(link), shared, range: edgeRange(edge),
+    };
   }
-  return { editable: true, nodes, edges };
+  return { editable: true, direction: normalizeDirection(model.header.direction), nodes, edges };
 }
