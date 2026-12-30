@@ -10,6 +10,7 @@
  * webview di VS Code e può usarlo qualunque altro editor.
  */
 
+import { encodeLabelText, normalizeLabelText } from './label.js';
 import { EditError, SHAPES, parseFlowchart, nodeDefinition, nodeStyle, normalizeDirection, edgeType } from './flowchart.js';
 
 export { EditError, SHAPES, parseFlowchart, describeFlowchart, locateInFlowchart, isValidNodeId } from './flowchart.js';
@@ -45,6 +46,22 @@ export function applyOperation(text, operation) {
   return { ...result, text: applyEdits(text, result.edits) };
 }
 
+/**
+ * Più operazioni in un solo passo (es. colorare i nodi selezionati). Il
+ * risultato è un'unica sostituzione che copre solo il tratto cambiato, così
+ * l'host la applica e la annulla in una volta.
+ */
+export function applyOperations(text, operations) {
+  let next = text, selection = null;
+  for (const operation of operations) ({ text: next, selection } = applyOperation(next, operation));
+  if (next === text) return { edits: [], selection, text };
+  const limit = Math.min(text.length, next.length);
+  let start = 0, tail = 0;
+  while (start < limit && text[start] === next[start]) start++;
+  while (tail < limit - start && text[text.length - 1 - tail] === next[next.length - 1 - tail]) tail++;
+  return { edits: [{ start, end: text.length - tail, text: next.slice(start, next.length - tail) }], selection, text: next };
+}
+
 const OPERATIONS = {
   renameNode: (text, { id, label }) => renameNode(text, id, label),
   setEdgeLabel: (text, { id, label }) => setEdgeLabel(text, id, label),
@@ -57,6 +74,8 @@ const OPERATIONS = {
   reverseEdge: (text, { id }) => reverseEdge(text, id),
   addParentNode: (text, { to, label }) => addParentNode(text, to, label),
   addSiblingNode: (text, { of, label }) => addSiblingNode(text, of, label),
+  duplicateNode: (text, { id }) => duplicateNode(text, id),
+  insertNodeOnEdge: (text, { id, label }) => insertNodeOnEdge(text, id, label),
   setEdgeType: (text, { id, edgeType: kind }) => setEdgeType(text, id, kind),
   setDirection: (text, { direction }) => setDirection(text, direction),
   setNodeStyle: (text, { id, style }) => setNodeStyle(text, id, style),
@@ -82,21 +101,29 @@ function requireEdge(model, id) {
   return edge;
 }
 
-const cleanLabel = value => String(value ?? '').replace(/\r?\n/g, '<br>').trim();
+const cleanLabel = normalizeLabelText;
 const quote = value => `"${value.replaceAll('"', '#quot;')}"`;
 
+/** Le etichette scritte su più righe nel sorgente restano su più righe. */
+function encodeText(text, value, range) {
+  const wrapped = range && /\r?\n[ \t]*/.exec(text.slice(range.contentStart, range.contentEnd));
+  return encodeLabelText(value, { markdown: range?.markdown, ...(wrapped && { lineBreak: wrapped[0] }) });
+}
+
 /** Label di nodo nella forma più vicina all'originale che resti valida. */
-function encodeNodeLabel(value, def) {
-  if (def?.markdown && !value.includes('`')) return quote(`\`${value}\``);
-  if (def?.quoted || /["[\](){}|\/\\]/.test(value)) return quote(value);
+function encodeNodeLabel(label, def, source = '') {
+  const { text: value, markdown } = encodeText(source, label, def);
+  if (markdown) return quote(`\`${value}\``);
+  if (def?.quoted || /["[\](){}|\/\\\n]/.test(value)) return quote(value);
   return value;
 }
 
 /** Label di arco: tra barre verticali oppure in linea (`-- testo -->`). */
-function encodeEdgeLabel(value, label, kind) {
-  if (label?.markdown && !value.includes('`')) return quote(`\`${value}\``);
+function encodeEdgeLabel(content, label, kind, source = '') {
+  const { text: value, markdown } = encodeText(source, content, label);
+  if (markdown) return quote(`\`${value}\``);
   const forbidden = label?.form === 'inline' ? { normal: '-', thick: '=', dotted: '.' }[kind] ?? '' : '';
-  if (label?.quoted || /["[\](){}|]/.test(value) || (forbidden && value.includes(forbidden))) return quote(value);
+  if (label?.quoted || /["[\](){}|\n]/.test(value) || (forbidden && value.includes(forbidden))) return quote(value);
   return value;
 }
 
@@ -252,7 +279,7 @@ export function renameNode(text, id, label) {
   const ref = nodeDefinition(model, id);
   if (ref) {
     const { def } = ref;
-    return { edits: [{ start: def.contentStart, end: def.contentEnd, text: encodeNodeLabel(value, def) }], selection: { kind: 'node', id } };
+    return { edits: [{ start: def.contentStart, end: def.contentEnd, text: encodeNodeLabel(value, def, text) }], selection: { kind: 'node', id } };
   }
   const first = node.refs[0];
   return { edits: [{ start: first.idEnd, end: first.idEnd, text: `[${encodeNodeLabel(value, null)}]` }], selection: { kind: 'node', id } };
@@ -292,7 +319,7 @@ export function setEdgeLabel(text, id, label) {
     return { edits: [{ start: link.opEnd, end: link.opEnd, text: `|${encodeEdgeLabel(value, null, link.kind)}|` }], selection };
   }
   if (value) {
-    return { edits: [{ start: link.label.contentStart, end: link.label.contentEnd, text: encodeEdgeLabel(value, link.label, link.kind) }], selection };
+    return { edits: [{ start: link.label.contentStart, end: link.label.contentEnd, text: encodeEdgeLabel(value, link.label, link.kind, text) }], selection };
   }
   if (link.label.form === 'pipe') {
     let end = link.label.end;
@@ -349,8 +376,12 @@ export function addSiblingNode(text, of, label) {
   const value = cleanLabel(label);
   if (!value) throw new EditError('empty-label');
   const id = freshId(model);
+  return placeSibling(model, of, id, `${id}[${encodeNodeLabel(value, null)}]`);
+}
+
+function placeSibling(model, of, id, node) {
+  const { text } = model;
   const parent = model.edges.find(edge => edge.to === of && edge.from !== of)?.from;
-  const node = `${id}[${encodeNodeLabel(value, null)}]`;
   const anchor = anchorIn(model, [of]);
   const place = line => (anchor ? insertAfter(model, anchor, line) : appendRoot(model, line));
   const selection = { kind: 'node', id };
@@ -361,10 +392,60 @@ export function addSiblingNode(text, of, label) {
   }
   // Genitore in un altro sottografo: citarlo qui lo sposterebbe (Mermaid). Il nodo
   // nasce nel blocco del fratello e l'arco va al livello principale, in fondo.
-  const defined = place(node).edit;
-  const edge = appendRoot(model, `${parent} --> ${id}`).edit;
-  if (defined.start === edge.start) return { edits: [{ ...defined, text: defined.text + edge.text }], selection };
-  return { edits: [defined, edge], selection };
+  return { edits: mergeInsertions([place(node).edit, appendRoot(model, `${parent} --> ${id}`).edit]), selection };
+}
+
+/** Inserimenti nello stesso punto: un solo inserimento, nell'ordine dato. */
+function mergeInsertions(edits) {
+  const out = [];
+  for (const edit of edits) {
+    const same = out.find(other => other.start === edit.start && other.end === edit.end && edit.start === edit.end);
+    if (same) same.text += edit.text;
+    else out.push({ ...edit });
+  }
+  return out;
+}
+
+/** Copia di un nodo accanto all'originale: stesso testo, forma, classi e colore. */
+export function duplicateNode(text, id) {
+  const model = load(text);
+  const node = requireNode(model, id);
+  if (node.refs.some(ref => ref.metadata)) throw new EditError('metadata-node', { id });
+  const copy = freshId(model);
+  const def = nodeDefinition(model, id)?.def;
+  const classes = [
+    ...node.refs.filter(ref => ref.className).map(ref => text.slice(ref.className.start + 3, ref.className.end)),
+    ...model.references.filter(stmt => stmt.kind === 'class' && stmt.ids.some(entry => entry.id === id))
+      .map(stmt => text.slice(stmt.listEnd, stmt.end).trim().replace(/;$/, '')),
+  ].filter(name => /^[\w-]+$/.test(name));
+  // Mermaid accetta una sola classe dopo `:::`: vale l'ultima assegnata.
+  const shape = def ? text.slice(def.start, def.end) : `[${encodeNodeLabel(id, null)}]`;
+  const result = placeSibling(model, id, copy, `${copy}${shape}${classes.length ? `:::${classes.at(-1)}` : ''}`);
+  const style = nodeStyle(model, id);
+  if (style?.propsStart === undefined) return result;
+  const styled = appendRoot(model, `style ${copy} ${text.slice(style.propsStart, style.end)}`).edit;
+  return { ...result, edits: mergeInsertions([...result.edits, styled]) };
+}
+
+/** Nuovo nodo in mezzo a un arco: `A -->|x| B` diventa `A -->|x| N1[…] --> B`. */
+export function insertNodeOnEdge(text, id, label) {
+  const model = load(text);
+  const edge = requireEdge(model, id);
+  const stmt = edge.statement;
+  const right = stmt.groups[edge.link + 1];
+  if (stmt.groups[edge.link].nodes.length !== 1 || right.nodes.length !== 1) throw new EditError('multi-node-edge', { id });
+  const value = cleanLabel(label);
+  if (!value) throw new EditError('empty-label');
+  const created = freshId(model);
+  const kind = edgeType(stmt.links[edge.link]);
+  const op = EDGE_TYPES[kind]?.op ?? '~~~';
+  return {
+    edits: [
+      { start: right.start, end: right.start, text: `${created}[${encodeNodeLabel(value, null)}] ${op} ` },
+      ...linkStylesAfterInsertion(model, edge.index + 1),
+    ],
+    selection: { kind: 'node', id: created },
+  };
 }
 
 /** Cambia solo l'operatore dell'arco, conservando etichetta, id e marcatore iniziale. */

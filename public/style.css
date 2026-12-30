@@ -473,10 +473,26 @@ select.btn { appearance: auto; background: var(--btn); border-color: var(--line)
 .mv-handle:hover, .mv-handle:focus-visible { color: #fff; background: var(--accent); transform: scale(1.15); }
 .mv-handle svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .mv-inline {
-  position: absolute; z-index: 6; padding: 2px 6px; box-sizing: border-box; text-align: center; line-height: 1.2;
+  position: absolute; z-index: 6; width: max-content; padding: 4px 8px; box-sizing: border-box; overflow: auto;
+  text-align: center; line-height: 1.35; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text;
+  user-select: text; -webkit-user-select: text;
   color: var(--fg); background: var(--btn); border: 2px solid var(--accent); border-radius: 5px;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); outline: none;
 }
+.mv-inline[data-placeholder]:empty::before { content: attr(data-placeholder); opacity: .55; }
+.mv-inline code, .canvas .nodeLabel code, .canvas .edgeLabel code {
+  padding: 0 .3em; border-radius: 3px; background: color-mix(in srgb, currentColor 14%, transparent);
+  font-family: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: .9em;
+}
+/* Il testo originale lascia il posto a quello che si sta scrivendo. */
+.mv-editing .pele-label, .mv-editing foreignObject, .mv-editing.edgeLabel, .mv-editing.pele-edge-label { visibility: hidden; }
+.mv-format {
+  position: absolute; z-index: 7; display: flex; align-items: center; gap: 1px; padding: 3px; box-sizing: border-box; max-width: calc(100% - 12px);
+  background: var(--btn); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow);
+}
+.mv-format .btn { height: 26px; width: 28px; flex: none; }
+.mv-format .btn[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.mv-hint { overflow: hidden; text-overflow: ellipsis; padding: 0 8px 0 6px; color: var(--dim); font-size: 11px; white-space: nowrap; }
 .mv-help {
   position: absolute; right: 10px; top: 54px; z-index: 6; width: min(320px, calc(100% - 20px)); max-height: calc(100% - 66px); overflow: auto;
   padding: 10px 12px; background: var(--btn); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow);

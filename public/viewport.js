@@ -1,5 +1,5 @@
 /** Pan, zoom and resize behavior shared by browser and VS Code. */
-export function createViewport({ stage, canvas, zoomLabel, getSettings, onResize, isInteractive = () => false, onChange = () => {} }) {
+export function createViewport({ stage, canvas, zoomLabel, getSettings, onResize, isInteractive = () => false, insetTop = () => 0, onChange = () => {} }) {
   let view = { x: 0, y: 0, k: 1 };
   let framing = 'fit';
   const GRID = 24;
@@ -59,10 +59,13 @@ export function createViewport({ stage, canvas, zoomLabel, getSettings, onResize
     framing = 'fit';
     const s = svgSize();
     if (!s) return;
-    const k = Math.min((stage.clientWidth - pad * 2) / s.w, (stage.clientHeight - pad * 2) / s.h);
+    // La barra di modifica copre la parte alta dello stage.
+    const top = Math.max(0, insetTop() - pad / 2);
+    const height = stage.clientHeight - top;
+    const k = Math.min((stage.clientWidth - pad * 2) / s.w, (height - pad * 2) / s.h);
     view.k = k > 0 ? k : 1;
     view.x = (stage.clientWidth - s.w * view.k) / 2;
-    view.y = (stage.clientHeight - s.h * view.k) / 2;
+    view.y = top + (height - s.h * view.k) / 2;
     applyView();
   }
 

@@ -34,6 +34,7 @@ const viewport = createViewport({
   stage, canvas, zoomLabel, getSettings: () => state,
   onResize(fresh) { state.fresh = fresh; render(); },
   isInteractive: (event) => editor?.isInteractive(event) ?? false,
+  insetTop: () => editor?.insetTop ?? 0,
   onChange: () => editor?.onViewChange(),
 });
 let editor;
@@ -112,7 +113,7 @@ function render() {
 addEventListener('keydown', (e) => {
   if (!files?.isOpen && editor?.handleKey(e)) return;
   if (e.key === 'Escape') { files?.close(); closeMenus(true); return; }
-  if (e.target.matches('input, select, textarea')) return;
+  if (e.target.matches('input, select, textarea, [contenteditable]')) return;
   if (!vscode && (e.metaKey || e.ctrlKey) && e.key === 'o') { e.preventDefault(); files?.open(); return; }
   if (files?.isOpen || e.metaKey || e.ctrlKey) return;
   const k = e.key;
@@ -214,6 +215,7 @@ const vscodeHost = {
 editor = createVisualEditor({
   stage, canvas, switcher: $('#modeSwitch'), bar: $('#editBar'), viewport,
   getSource: () => state.source, host: vscode ? vscodeHost : browserHost, toast,
+  rendersCode: () => state.engine === 'mermaid',
   // In VS Code la selezione evidenzia la sua riga nel sorgente.
   onReveal: range => vscode?.postMessage({ type: 'reveal', range }),
   onModeChange(editing) {

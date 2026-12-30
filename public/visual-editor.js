@@ -11,19 +11,24 @@
  * tastiera da mind map e continuità della vista dopo ogni relayout.
  */
 
-import { applyOperation, describeFlowchart, parseFlowchart, locateInFlowchart, EditError, DIRECTIONS } from './editing/patch.js';
+import { applyOperation, applyOperations, describeFlowchart, parseFlowchart, locateInFlowchart, EditError, DIRECTIONS } from './editing/patch.js';
+import { plainLabel } from './editing/label.js';
 import { t } from './i18n.js';
 import {
   nodeElements, elementsFor, targetOf, addHitAreas, boxIn, unionBox, nodePositions,
   renderedDirection, nearestInDirection, labelElement, shapeFill,
 } from './visual-editor/dom.js';
 import { anchorShift, animateRelayout } from './visual-editor/motion.js';
+import { createLabelEditor } from './visual-editor/label-editor.js';
 import {
-  ICONS, DIRECTION_ICONS, svgIcon, iconButton, textButton, pickerGrid,
+  ICONS, DIRECTION_ICONS, svgIcon, iconButton, textButton, pickerGrid, modifierKey,
   shapeItems, edgeTypeItems, colorItems, helpRows,
 } from './visual-editor/controls.js';
 
-const CREATE_OPERATIONS = new Set(['addNode', 'addConnectedNode', 'addParentNode', 'addSiblingNode']);
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+const CREATE_OPERATIONS = new Set(['addNode', 'addConnectedNode', 'addParentNode', 'addSiblingNode', 'insertNodeOnEdge']);
+/** Larghezza a cui i motori mandano a capo un'etichetta, relativa al carattere. */
+const WRAP_EM = 13;
 const ROUND_SHAPES = new Set(['diamond', 'circle', 'double-circle', 'hexagon']);
 
 /** Ruolo di ogni lato del nodo rispetto alla direzione del flusso. */
@@ -34,7 +39,7 @@ const SIDES = {
   RL: { left: 'child', right: 'parent', top: 'sibling', bottom: 'sibling' },
 };
 
-export function createVisualEditor({ stage, canvas, switcher, bar, getSource, host, toast, onModeChange, viewport, onReveal = () => {} }) {
+export function createVisualEditor({ stage, canvas, switcher, bar, getSource, host, toast, onModeChange, viewport, onReveal = () => {}, rendersCode = () => true }) {
   let enabled = false;
   let info = { editable: false };
   let selection = [];          // [{ kind: 'node' | 'edge', id }]
@@ -94,6 +99,8 @@ export function createVisualEditor({ stage, canvas, switcher, bar, getSource, ho
     stage.classList.toggle('editing', enabled);
     if (!enabled) { closeInline(false); selection = []; linked = null; popover = null; help.hidden = true; positions = null; }
     refresh();
+    // La barra di modifica occupa la parte alta: una vista adattata le lascia posto.
+    if (user && viewport.framing === 'fit') viewport.fit();
     if (user) onModeChange?.(enabled);
   }
 
@@ -202,7 +209,7 @@ export function createVisualEditor({ stage, canvas, switcher, bar, getSource, ho
     const item = { kind: target.kind, id: target.id };
     const has = selection.some(s => s.kind === item.kind && s.id === item.id);
     if (additive && item.kind === 'node' && selection.every(s => s.kind === 'node')) {
-      setSelection(has ? selection.filter(s => s.id !== item.id) : [...selection, item].slice(-2));
+      setSelection(has ? selection.filter(s => s.id !== item.id) : [...selection, item]);
     } else setSelection([item]);
   }
 
@@ -217,7 +224,7 @@ export function createVisualEditor({ stage, canvas, switcher, bar, getSource, ho
   }
 
   stage.addEventListener('click', event => {
-    if (!enabled || bar.contains(event.target) || overlay.contains(event.target) || event.target === inline?.input) return;
+    if (!enabled || bar.contains(event.target) || overlay.contains(event.target) || inline?.element.contains(event.target)) return;
     if (event.detail > 1) return;
     select(targetOf(canvas, event.target, info), event.shiftKey || event.metaKey || event.ctrlKey);
   });
@@ -242,28 +249,25 @@ export function createVisualEditor({ stage, canvas, switcher, bar, getSource, ho
     if (!elements.length) return;
     closeInline(false);
     popover = null;
-    const input = document.createElement('input');
-    input.className = 'mv-inline';
-    input.value = node ? node.label : info.edges[item.id].label;
-    input.placeholder = node ? '' : t('edgeLabelPlaceholder');
-    input.setAttribute('aria-label', t('rename'));
-    input.spellcheck = false;
+    // La barretta resta fuori dalla forma intera, anche quando il testo ne occupa una parte.
+    const outline = node ? boxIn(stage, elements[0]) : null;
+    const field = createLabelEditor({
+      value: node ? node.label : info.edges[item.id].label, label: t('rename'), placeholder: node ? '' : t('edgeLabelPlaceholder'),
+    });
+    const { element } = field;
     const scale = viewport.scale;
-    let box, textHeight = 30;
+    let box, size;
     if (node) {
-      const element = elements[0];
-      box = boxIn(stage, element);
-      const label = labelElement(element);
+      const shape = elements[0];
+      box = boxIn(stage, shape);
+      const label = labelElement(shape);
       const style = getComputedStyle(label);
-      const size = Math.max(11, (parseFloat(style.fontSize) || 16) * scale);
-      input.style.fontSize = `${size}px`;
-      // Altezza del testo, non della forma: un rombo o un cerchio sono molto più alti.
-      textHeight = Math.min(box.height, Math.max(size * 1.9, boxIn(stage, label).height + 10));
-      input.style.fontFamily = style.fontFamily;
-      const fill = shapeFill(element);
-      if (fill) input.style.background = fill;
+      size = Math.max(11, (parseFloat(style.fontSize) || 16) * scale);
+      element.style.fontFamily = style.fontFamily;
+      const fill = shapeFill(shape);
+      if (fill) element.style.background = fill;
       const color = style.fill && style.fill !== 'none' && !label.matches('div') ? style.fill : style.color;
-      if (color) input.style.color = color;
+      if (color) element.style.color = color;
       if (ROUND_SHAPES.has(node.shape)) {
         // Le forme senza lati dritti hanno il testo in un'area più stretta.
         const inset = box.width * 0.18;
@@ -271,50 +275,108 @@ export function createVisualEditor({ stage, canvas, switcher, bar, getSource, ho
       }
     } else {
       const label = elements.find(el => el.matches('.edgeLabel, .pele-edge-label') && el.getBoundingClientRect().width > 0);
-      const center = label ? boxIn(stage, label) : unionBox(stage, elements);
-      box = { x: center.cx - 80, y: center.cy - 15, width: 160, height: 30 };
-      input.style.fontSize = `${Math.max(11, 14 * scale)}px`;
+      box = label ? boxIn(stage, label) : unionBox(stage, elements);
+      if (!label) box = { ...box, width: 0 };
+      size = Math.max(11, 14 * scale);
     }
-    const height = Math.max(26, node ? textHeight : box.height);
-    Object.assign(input.style, {
-      left: `${box.x}px`, top: `${box.y + box.height / 2 - height / 2}px`, width: `${Math.max(80, box.width)}px`, height: `${height}px`,
+    // Largo almeno quanto il nodo; oltre la soglia dei motori il testo va a capo.
+    const minWidth = Math.min(stage.clientWidth - 12, Math.max(node ? 80 : 120, box.width));
+    Object.assign(element.style, {
+      fontSize: `${size}px`, minWidth: `${minWidth}px`,
+      maxWidth: `${Math.min(stage.clientWidth - 12, Math.max(minWidth, size * WRAP_EM + 16))}px`,
+      maxHeight: `${stage.clientHeight - 60}px`,
     });
-    overlay.append(input);
-    inline = { input, item, initial: input.value, fresh };
+    const tools = drawFormatBar(field);
+    overlay.append(element, tools);
+    elements.forEach(el => el.classList.add('mv-editing'));
+    inline = { field, element, tools, item, elements, initial: field.read() };
     drawFloat();
-    input.addEventListener('keydown', event => {
+    // Cresce attorno al centro del nodo, in larghezza e in altezza, senza uscire dallo stage.
+    const place = () => {
+      const width = element.offsetWidth, height = element.offsetHeight;
+      const left = clamp(box.cx - width / 2, 6, stage.clientWidth - width - 6);
+      const top = clamp(box.cy - height / 2, 6, stage.clientHeight - height - 6);
+      element.style.left = `${left}px`;
+      element.style.top = `${top}px`;
+      const above = Math.min(top, outline?.y ?? top) - tools.offsetHeight - 8;
+      const below = Math.max(top + height, outline ? outline.y + outline.height : 0) + 8;
+      tools.style.left = `${clamp(left + width / 2 - tools.offsetWidth / 2, 6, stage.clientWidth - tools.offsetWidth - 6)}px`;
+      tools.style.top = `${above >= barBottom() ? above : Math.min(stage.clientHeight - tools.offsetHeight - 6, below)}px`;
+    };
+    element.addEventListener('keydown', event => {
       event.stopPropagation();
-      if (event.key === 'Enter') { event.preventDefault(); closeInline(true); stage.focus(); }
-      else if (event.key === 'Escape') { event.preventDefault(); closeInline(false); stage.focus(); }
-      else if (event.key === 'Tab' && item.kind === 'node') {
-        // Come nelle mind map: Tab conferma e crea subito un figlio.
+      if (event.isComposing) return;
+      const mod = event.metaKey || event.ctrlKey;
+      const key = event.key.toLowerCase();
+      const command = !mod || event.altKey ? null
+        : key === 'z' ? (event.shiftKey ? 'redo' : 'undo')
+          : event.shiftKey ? null : { b: 'bold', i: 'italic', e: 'code', y: 'redo', a: 'selectAll' }[key];
+      if (command) { event.preventDefault(); field.format(command); }
+      else if (event.key === 'Enter') {
         event.preventDefault();
-        const done = closeInline(true);
-        Promise.resolve(done).then(() => create(event.shiftKey ? 'parent' : 'child', item.id));
+        if (event.shiftKey || event.altKey) field.format('newline');
+        else { closeInline(true); stage.focus(); }
+      } else if (event.key === 'Escape') { event.preventDefault(); closeInline(false); stage.focus(); }
+      else if (event.key === 'Tab') {
+        event.preventDefault();
+        if (item.kind !== 'node') return;
+        // Come nelle mind map: Tab conferma e crea subito un figlio.
+        Promise.resolve(closeInline(true)).then(() => create(event.shiftKey ? 'parent' : 'child', item.id));
       }
     });
-    // Cresce attorno al centro mentre si scrive, come un'etichetta vera.
-    const center = box.x + Math.max(80, box.width) / 2, minWidth = Math.max(80, box.width);
-    const grow = () => {
-      input.style.width = `${minWidth}px`;
-      const width = Math.min(stage.clientWidth - 12, Math.max(minWidth, input.scrollWidth + 4));
-      input.style.width = `${width}px`;
-      input.style.left = `${Math.max(6, Math.min(stage.clientWidth - width - 6, center - width / 2))}px`;
-    };
-    input.addEventListener('input', grow);
-    input.addEventListener('blur', () => closeInline(true));
-    input.addEventListener('pointerdown', event => event.stopPropagation());
-    grow();
-    input.focus({ preventScroll: true });
-    input.select();
+    element.addEventListener('input', place);
+    element.addEventListener('mv-change', () => { place(); syncFormatBar(); });
+    element.addEventListener('blur', () => closeInline(true));
+    element.addEventListener('pointerdown', event => event.stopPropagation());
+    element.addEventListener('wheel', event => { if (element.scrollHeight > element.clientHeight) event.stopPropagation(); });
+    place();
+    field.selectAll();
+    syncFormatBar();
   }
+
+  /** Grassetto, corsivo, codice e a capo per chi non ricorda le scorciatoie. */
+  function drawFormatBar(field) {
+    const tools = document.createElement('div');
+    tools.className = 'mv-format';
+    tools.setAttribute('role', 'toolbar');
+    tools.setAttribute('aria-label', t('formatting'));
+    const mod = modifierKey();
+    const buttons = [
+      ['bold', ICONS.bold, `${mod} B`], ['italic', ICONS.italic, `${mod} I`],
+      // Pele disegna il codice come testo normale: il pulsante non mostrerebbe alcun effetto.
+      ...(!rendersCode() ? [] : [['code', ICONS.code, `${mod} E`]]), ['newline', ICONS.newline, `⇧ ${t('help_enter')}`],
+    ].map(([command, icon, shortcut]) => {
+      const button = iconButton({ icon, label: t(`format_${command}`), shortcut, ...(command === 'newline' ? {} : { pressed: false }) });
+      button.dataset.format = command;
+      return button;
+    });
+    tools.append(...buttons, Object.assign(document.createElement('span'), { className: 'mv-hint', textContent: t('formatHint') }));
+    // Il campo non deve perdere il focus: perderlo significa confermare.
+    tools.addEventListener('pointerdown', event => { event.preventDefault(); event.stopPropagation(); });
+    tools.addEventListener('mousedown', event => event.preventDefault());
+    tools.addEventListener('click', event => {
+      event.stopPropagation();
+      const command = event.target.closest('[data-format]')?.dataset.format;
+      if (command) field.format(command);
+    });
+    return tools;
+  }
+
+  function syncFormatBar() {
+    if (!inline) return;
+    const state = inline.field.state();
+    for (const button of inline.tools.querySelectorAll('[aria-pressed]')) button.setAttribute('aria-pressed', String(state[button.dataset.format]));
+  }
+  document.addEventListener('selectionchange', syncFormatBar);
 
   function closeInline(commit) {
     if (!inline) return undefined;
-    const { input, item, initial } = inline;
+    const { field, element, tools, item, elements, initial } = inline;
     inline = null;
-    const value = input.value;
-    input.remove();
+    const value = field.read();
+    element.remove();
+    tools.remove();
+    elements.forEach(el => el.classList.remove('mv-editing'));
     drawFloat();
     if (!commit || value === initial) return undefined;
     if (item.kind === 'node') {
@@ -326,12 +388,13 @@ export function createVisualEditor({ stage, canvas, switcher, bar, getSource, ho
 
   /* --------------------------------------------------- operazioni */
 
-  async function run(operation, { anchors, fit = false } = {}) {
+  /** Una o più operazioni, applicate e annullate dall'host in un solo passo. */
+  async function run(operation, { anchors, fit = false, keep = fit } = {}) {
     if (busy) return;
     const source = getSource();
     let result;
     try {
-      result = applyOperation(source, operation);
+      result = Array.isArray(operation) ? applyOperations(source, operation) : applyOperation(source, operation);
     } catch (error) {
       pointNotice(selection[0], messageFor(error));
       return;
@@ -339,9 +402,9 @@ export function createVisualEditor({ stage, canvas, switcher, bar, getSource, ho
     if (!result.edits.length) return;
     busy = true;
     // Impostati prima: il render del nuovo sorgente può arrivare prima della risposta dell'host.
-    pending = { expected: result.text, base: source, selection: result.selection, rename: CREATE_OPERATIONS.has(operation.type), fit, keep: fit };
+    pending = { expected: result.text, base: source, selection: keep ? null : result.selection, rename: CREATE_OPERATIONS.has(operation.type), fit, keep };
     pendingAnchors = anchors ?? selection.filter(s => s.kind === 'node').map(s => s.id);
-    if (!result.selection && !fit) selection = [];
+    if (!result.selection && !keep) selection = [];
     popover = null;
     drawFloat();
     try {
@@ -393,6 +456,13 @@ export function createVisualEditor({ stage, canvas, switcher, bar, getSource, ho
     return run({ type: 'addConnectedNode', from: id, label }, { anchors: [id] });
   }
 
+  /** Stessa modifica su tutti i nodi selezionati, che restano selezionati. */
+  function styleNodes(operation, accepts = () => true) {
+    const ids = selectedNodes().filter(accepts);
+    if (ids.length === 1) run(operation(ids[0]));
+    else if (ids.length) run(ids.map(operation), { keep: true });
+  }
+
   const selectedNodes = () => selection.filter(s => s.kind === 'node').map(s => s.id);
   const single = kind => (selection.length === 1 && selection[0].kind === kind ? selection[0].id : null);
   const actions = {
@@ -404,13 +474,17 @@ export function createVisualEditor({ stage, canvas, switcher, bar, getSource, ho
     connect: () => { const [from, to] = selectedNodes(); if (to) run({ type: 'connectNodes', from, to }, { anchors: [from, to] }); },
     reverse: () => single('edge') && run({ type: 'reverseEdge', id: single('edge') }),
     delete: () => {
-      const [item] = selection;
-      if (!item || selection.length !== 1) return;
-      const anchors = item.kind === 'node' ? [...info.nodes[item.id].incoming, ...info.nodes[item.id].outgoing] : [info.edges[item.id].from, info.edges[item.id].to];
-      run(item.kind === 'node' ? { type: 'deleteNode', id: item.id } : { type: 'deleteEdge', id: item.id }, { anchors });
+      const ids = selectedNodes(), edge = single('edge');
+      if (edge) return void run({ type: 'deleteEdge', id: edge }, { anchors: [info.edges[edge].from, info.edges[edge].to] });
+      if (!ids.length) return undefined;
+      const anchors = ids.flatMap(id => [...info.nodes[id].incoming, ...info.nodes[id].outgoing]).filter(id => !ids.includes(id));
+      return void run(ids.length === 1 ? { type: 'deleteNode', id: ids[0] } : ids.map(id => ({ type: 'deleteNode', id })), { anchors });
     },
-    shape: value => run({ type: 'setNodeShape', id: single('node'), shape: value }),
-    color: value => run({ type: 'setNodeStyle', id: single('node'), style: value }),
+    duplicate: () => single('node') !== null && run({ type: 'duplicateNode', id: single('node') }),
+    insert: () => single('edge') && run({ type: 'insertNodeOnEdge', id: single('edge'), label: t('newNode') }, { anchors: [info.edges[single('edge')].from] }),
+    selectAll: () => setSelection(Object.keys(info.nodes).map(id => ({ kind: 'node', id }))),
+    shape: value => styleNodes(id => ({ type: 'setNodeShape', id, shape: value }), id => !info.nodes[id].metadata),
+    color: value => styleNodes(id => ({ type: 'setNodeStyle', id, style: value })),
     edgeType: value => run({ type: 'setEdgeType', id: single('edge'), edgeType: value }),
     direction: value => run({ type: 'setDirection', direction: value }, { fit: true }),
     popover: value => { popover = popover === value ? null : value; drawFloat(); },
@@ -420,6 +494,8 @@ export function createVisualEditor({ stage, canvas, switcher, bar, getSource, ho
   };
 
   /* ------------------------------------------------- barra superiore */
+
+  const barBottom = () => (bar.hidden ? 0 : bar.offsetTop + bar.offsetHeight + 6);
 
   function drawBar() {
     bar.hidden = !enabled;
@@ -463,12 +539,22 @@ export function createVisualEditor({ stage, canvas, switcher, bar, getSource, ho
     if (!enabled || !info.editable || !selection.length || inline || drag) return;
     const items = [];
     let picker = null;
-    if (selection.length === 2) {
-      const [from, to] = selectedNodes();
-      const name = id => { const label = info.nodes[id].label.replace(/<br\s*\/?>/gi, ' '); return label.length > 18 ? `${label.slice(0, 17)}…` : label; };
+    if (selection.length > 1) {
+      const ids = selectedNodes(), [from, to] = ids;
+      const name = id => { const label = plainLabel(info.nodes[id].label); return label.length > 18 ? `${label.slice(0, 17)}…` : label; };
       const connect = textButton({ action: 'connect', label: `${name(from)} → ${name(to)}`, icon: ICONS.connect, disabled: busy });
       connect.title = t('connectNodes');
-      items.push(connect);
+      if (ids.length === 2) items.push(connect);
+      else items.push(Object.assign(document.createElement('span'), { className: 'edit-note', textContent: t('nodesSelected', { count: ids.length }) }));
+      items.push(
+        iconButton({ action: 'popover', value: 'shape', icon: ICONS.shape, label: t('nodeShape'), pressed: popover === 'shape', disabled: busy }),
+        iconButton({ action: 'popover', value: 'color', icon: ICONS.color, label: t('nodeColor'), pressed: popover === 'color', disabled: busy }),
+        iconButton({ action: 'delete', icon: ICONS.delete, label: t('deleteNodes'), shortcut: t('help_del'), disabled: busy }),
+      );
+      // Una scelta è attiva solo se vale per tutti.
+      const shared = key => (ids.every(id => info.nodes[id][key] === info.nodes[from][key]) ? info.nodes[from][key] : null);
+      if (popover === 'shape') picker = pickerGrid({ action: 'shape', items: shapeItems(), current: shared('shape'), columns: 7 });
+      if (popover === 'color') picker = pickerGrid({ action: 'color', items: colorItems(), current: shared('style'), columns: 8 });
     } else if (selection[0].kind === 'node') {
       const node = info.nodes[selection[0].id];
       const locked = node.metadata;
@@ -477,6 +563,7 @@ export function createVisualEditor({ stage, canvas, switcher, bar, getSource, ho
         iconButton({ action: 'popover', value: 'shape', icon: ICONS.shape, label: t('nodeShape'), pressed: popover === 'shape', disabled: busy || locked }),
         iconButton({ action: 'popover', value: 'color', icon: ICONS.color, label: t('nodeColor'), pressed: popover === 'color', disabled: busy }),
         iconButton({ action: 'child', icon: ICONS.child, label: t('addChild'), shortcut: 'Tab', disabled: busy }),
+        iconButton({ action: 'duplicate', icon: ICONS.duplicate, label: t('duplicateNode'), shortcut: `${modifierKey()} D`, disabled: busy || locked }),
         iconButton({ action: 'delete', icon: ICONS.delete, label: t('deleteNode'), shortcut: t('help_del'), disabled: busy }),
       );
       if (locked) items.push(badge(t('editMetadataNode')));
@@ -488,6 +575,7 @@ export function createVisualEditor({ stage, canvas, switcher, bar, getSource, ho
       items.push(
         iconButton({ action: 'rename', icon: ICONS.rename, label: t('editLabel'), shortcut: 'F2', disabled: busy }),
         iconButton({ action: 'popover', value: 'edgeType', icon: ICONS.connect, label: t('edgeType'), pressed: popover === 'edgeType', disabled: busy }),
+        iconButton({ action: 'insert', icon: ICONS.add, label: t('insertNode'), disabled: busy || edge.shared }),
         iconButton({ action: 'reverse', icon: ICONS.reverse, label: t('reverseEdge'), disabled: busy || edge.shared }),
         iconButton({ action: 'delete', icon: ICONS.delete, label: t('deleteEdge'), shortcut: t('help_del'), disabled: busy }),
       );
@@ -555,10 +643,16 @@ export function createVisualEditor({ stage, canvas, switcher, bar, getSource, ho
     }
     float.style.left = `${Math.max(6, Math.min(stage.clientWidth - width - 6, left))}px`;
     float.style.top = `${Math.max(52, Math.min(stage.clientHeight - height - 6, top))}px`;
+    // Una maniglia sopra l'etichetta di un arco la nasconde: scorre lungo il lato.
+    const labels = [...canvas.querySelectorAll('.pele-edge-label, .edgeLabel')].map(el => boxIn(stage, el)).filter(b => b.width && b.height);
+    const free = (x, y) => !labels.some(b => x > b.x - 12 && x < b.x + b.width + 12 && y > b.y - 12 && y < b.y + b.height + 12);
     for (const handle of handles.children) {
       const side = handle.dataset.side;
-      const x = side === 'left' ? box.x - gap : side === 'right' ? box.x + box.width + gap : box.cx;
-      const y = side === 'top' ? box.y - gap : side === 'bottom' ? box.y + box.height + gap : box.cy;
+      let x = side === 'left' ? box.x - gap : side === 'right' ? box.x + box.width + gap : box.cx;
+      let y = side === 'top' ? box.y - gap : side === 'bottom' ? box.y + box.height + gap : box.cy;
+      const along = side === 'top' || side === 'bottom' ? [1, 0] : [0, 1];
+      const offset = [0, 26, -26, 40, -40].find(d => free(x + along[0] * d, y + along[1] * d)) ?? 0;
+      x += along[0] * offset; y += along[1] * offset;
       handle.style.left = `${x}px`;
       handle.style.top = `${y}px`;
     }
@@ -662,11 +756,13 @@ export function createVisualEditor({ stage, canvas, switcher, bar, getSource, ho
 
   /** Scorciatoie attive solo in modalità Modifica e fuori dai campi di testo. */
   function handleKey(event) {
-    if (!enabled || event.target.matches?.('input, select, textarea') || event.target.closest?.('[role="radiogroup"]')) return false;
+    if (!enabled || event.target.matches?.('input, select, textarea, [contenteditable]') || event.target.closest?.('[role="radiogroup"]')) return false;
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
     if (mod && key === 'z') { event.preventDefault(); event.shiftKey ? actions.redo() : actions.undo(); return true; }
     if (mod && key === 'y') { event.preventDefault(); actions.redo(); return true; }
+    if (mod && key === 'd' && single('node') !== null) { event.preventDefault(); actions.duplicate(); return true; }
+    if (mod && key === 'a' && info.editable) { event.preventDefault(); actions.selectAll(); return true; }
     if (mod || event.altKey) return false;
     if (event.key === '?') { event.preventDefault(); toggleHelp(); return true; }
     if (event.key === 'Escape') {
@@ -696,7 +792,7 @@ export function createVisualEditor({ stage, canvas, switcher, bar, getSource, ho
     if (event.key === 'Enter' && node) { event.preventDefault(); actions.sibling(); return true; }
     if ((event.key === 'Enter' && edge) || event.key === 'F2') { event.preventDefault(); editLabel(); return true; }
     if ((event.key === 'Enter') && selection.length === 2) { event.preventDefault(); actions.connect(); return true; }
-    if ((event.key === 'Delete' || event.key === 'Backspace') && selection.length === 1) { event.preventDefault(); actions.delete(); return true; }
+    if ((event.key === 'Delete' || event.key === 'Backspace') && selection.length) { event.preventDefault(); actions.delete(); return true; }
     return false;
   }
 
@@ -711,6 +807,8 @@ export function createVisualEditor({ stage, canvas, switcher, bar, getSource, ho
     onViewChange() { if (enabled && selection.length && !drag) positionFloat(); if (inline) closeInline(true); },
     /** Un altro file: niente animazioni tra diagrammi diversi. */
     resetMotion() { positions = null; lastSource = null; selection = []; linked = null; },
+    /** Spazio in alto coperto dalla barra di modifica. */
+    get insetTop() { return enabled ? barBottom() : 0; },
     get enabled() { return enabled; },
     /** L'host può rendere il file non modificabile (es. file trascinato nel browser). */
     setReadOnly(readOnly) { host.readOnly = readOnly; refresh(); },

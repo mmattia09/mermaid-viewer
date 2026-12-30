@@ -34,7 +34,8 @@ export async function renderDiagram(source, { engine = 'pele', responsive = true
     const id = `diagram${++nextId}`;
     api.initialize({ ...baseConfig, theme: mermaidColors(palette) ? 'base' : theme, themeVariables: mermaidColors(palette), htmlLabels: !raster,
       flowchart: { ...baseConfig.flowchart, htmlLabels: !raster } });
-    try { return await api.render(id, source); }
+    // Senza etichette HTML (PNG) i tag <code> comparirebbero come testo.
+    try { return await api.render(id, raster ? source.replace(/<\/?code>/gi, '') : source); }
     finally { document.getElementById(id)?.remove(); }
   });
   queue = run.catch(() => {});
