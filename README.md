@@ -191,19 +191,40 @@ across the flow, so the parent and children stay visible.
 
 | Action | Result in the source |
 |---|---|
-| Double click or `F2` | Rename in place: the editor covers the node with its font and size (`A[Label]`, keeping quotes or Markdown backticks). `Enter` or a click outside confirms, `Esc` cancels |
-| Double click an edge | Add, change or remove its label (`-->\|label\|` or `-- label -->`) |
+| Double click or `F2` | Rename in place: the editor covers the node with its font and size, wraps long text and grows in height. `Enter` or a click outside confirms, `Esc` cancels |
+| `Shift+Enter` while renaming | New line (`<br>`, or a real line break where the label already uses them) |
+| Cmd/Ctrl+B, Cmd/Ctrl+I, Cmd/Ctrl+E while renaming | Bold, italic, code; see [Markdown in labels](#markdown-in-labels) |
+| Double click an edge | Add, change or remove its label (`-->\|label\|` or `-- label -->`), with the same editor |
 | Click a **+** handle | Add a child (downstream side), a parent (upstream side) or a sibling (the other sides), then rename it right away |
 | Drag a **+** handle onto a node | Connect the two nodes (`A --> B`); dropped in empty space it adds a node |
-| Node toolbar | Rename, **Shape** (visual picker, 14 shapes), **Color** (`style A fill:…`), add child, delete with its edges |
-| Edge toolbar | Label, **Arrow type** (`-->`, `---`, `-.->`, `==>`, `--o`, `--x`), reverse, delete |
+| Node toolbar | Rename, **Shape** (visual picker, 14 shapes), **Color** (`style A fill:…`), add child, duplicate (also Cmd/Ctrl+D), delete with its edges |
+| Edge toolbar | Label, **Arrow type** (`-->`, `---`, `-.->`, `==>`, `--o`, `--x`), insert a node in between, reverse, delete |
 | Top bar | Add node, **direction** (`TB`, `LR`, `BT`, `RL`), undo, redo, help |
 | `Tab` / `Shift+Tab` / `Enter` | New child / parent / sibling, mind-map style; `Tab` while renaming confirms and adds the next child |
 | Arrow keys | Move the selection to the nearest node in that direction |
 | `Delete` or `Backspace`, `Esc` | Delete, clear the selection |
-| Shift-click two nodes | Select both, then **Connect** (or `Enter`) |
+| Shift-click nodes, Cmd/Ctrl+A | Select several nodes (or all) to change shape or color, or delete them, in one undo step. With two selected, **Connect** (or `Enter`) joins them |
 | Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z | Undo and redo |
 | `?` | Shortcut panel |
+
+### Markdown in labels
+
+The label editor shows formatting as it will look. Use the buttons above it, the
+shortcuts, or type Markdown: `**bold**`, `*italic*` and `` `code` `` are formatted
+as soon as you close the marker. Pasted Markdown works too.
+
+| In the editor | In the source |
+|---|---|
+| Plain text on two lines | `A[one<br>two]` |
+| Bold or italic | ``A["`**one** *two*`"]`` |
+| Code | `A["run <code>npm i</code>"]` |
+
+Both engines reject a backtick inside a Markdown label, so code is written as
+`<code>`. Mermaid draws it in a monospace font; Pele shows it as normal text, so
+the code button only appears with Mermaid. Neither engine supports links,
+strikethrough or real lists in labels: `- item` lines stay as plain text.
+
+### Layout and patches
 
 Every change recomputes the layout. The view keeps the edited element (or the
 node a new one was added to) in place, the selection survives, and nodes glide
@@ -288,9 +309,11 @@ The frontend is plain JavaScript. `public/app.js` coordinates the UI;
 file access; `exporter.js` captures immutable export inputs; `preferences.js`
 validates persisted settings. `visual-editor.js` owns edit mode, selection,
 keyboard and the in-place editor; `visual-editor/dom.js` maps SVG elements to
-source ids, `visual-editor/motion.js` anchors the view and animates relayouts, and
+source ids, `visual-editor/motion.js` anchors the view and animates relayouts,
+`visual-editor/label-editor.js` is the formatted label field, and
 `visual-editor/controls.js` builds toolbars, pickers and the help panel.
-`editing/flowchart.js` reads flowchart sources with text ranges and
+`editing/flowchart.js` reads flowchart sources with text ranges,
+`editing/label.js` converts label text to and from Markdown, and
 `editing/patch.js` turns operations into minimal edits. `async.js` coalesces superseded preview requests
 and shares retryable library loads. `public/renderers.js` isolates the engines and
 serializes Mermaid, whose configuration is global. Outdated render results are

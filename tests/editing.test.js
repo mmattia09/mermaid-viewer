@@ -5,8 +5,9 @@ import {
   applyOperation, applyEdits, parseFlowchart, describeFlowchart, EditError,
   renameNode, setNodeShape, setEdgeLabel, addNode, addConnectedNode, connectNodes,
   deleteNode, deleteEdge, reverseEdge,
-  locateInFlowchart,
+  locateInFlowchart, applyOperations,
 } from '../public/editing/patch.js';
+import { parseLabel, serializeLabel, encodeLabelText, plainLabel } from '../public/editing/label.js';
 
 /* Mermaid's real parser checks every edited source and the edge ids it assigns. */
 let mermaid, restore;
@@ -348,4 +349,88 @@ test('module stays host independent', async () => {
       .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     expect(source).not.toMatch(/\b(?:document|window|acquireVsCodeApi|Bun|require)\b|from ['"](?!\.\/)/);
   }
+});
+
+test('labels show real lines and Markdown and are written in a form both engines read', async () => {
+  const label = source => describeFlowchart(source).nodes.A.label;
+  expect(label('flowchart TD\n  A["one<br/>two<BR>three"]')).toBe('one\ntwo\nthree');
+  expect(label('flowchart TD\n  A["`**one**\n     two`"]')).toBe('**one**\ntwo');
+  expect(label('flowchart TD\n  A["run <code>npm i</code>"]')).toBe('run `npm i`');
+  const rename = (source, value) => run(source, { type: 'renameNode', id: 'A', label: value });
+  const cases = [
+    ['A[Old]', 'one\ntwo', 'A[one<br>two]'],
+    ['A[Old]', '  one \n\n two\n\n', 'A[one<br><br>two]'],
+    ['A[Old]', 'a **b** c', 'A["`a **b** c`"]'],
+    ['A[Old]', '**a\nb**', 'A["`**a**<br>**b**`"]'],
+    ['A[Old]', 'run `npm i`', 'A["run <code>npm i</code>"]'],
+    ['A[Old]', '**b** `c`', 'A["`**b** <code>c</code>`"]'],
+    ['A[Old]', 'snake_case_name 2 * 3', 'A[snake_case_name 2 * 3]'],
+    ['A["`**x**\n     y`"]', '**x**\nz', 'A["`**x**\n     z`"]'],
+    ['A[Old]', '- **a**\n- b', 'A["`-\u2002**a**<br>-\u2002b`"]'],
+    ['A[Old]', '- a\n- b', 'A[- a<br>- b]'],
+    ['A["`**x**`"]', 'plain', 'A["`plain`"]'],
+  ];
+  for (const [before, value, after] of cases) {
+    const out = rename(`flowchart TD\n  ${before} --> B`, value);
+    expect(out).toBe(`flowchart TD\n  ${after} --> B`);
+    await valid(out);
+    expect(label(out)).toBe(value.replace('**a\nb**', '**a**\n**b**').replace('  one \n\n two\n\n', 'one\n\ntwo'));
+  }
+  for (const [before, value, after] of [
+    ['A --> B', 'one\n**two**', 'A -->|"`one<br>**two**`"| B'],
+    ['A -- x --> B', 'one\ntwo', 'A -- one<br>two --> B'],
+    ['A -->|x| B', 'run `y`', 'A -->|run <code>y</code>| B'],
+  ]) {
+    const out = run(`flowchart TD\n  ${before}`, { type: 'setEdgeLabel', id: 'L_A_B_0', label: value });
+    expect(out).toBe(`flowchart TD\n  ${after}`);
+    await valid(out);
+  }
+});
+
+test('formatted runs survive the round trip through Markdown', () => {
+  const run = (text, style = '') => ({ text, bold: style.includes('b'), italic: style.includes('i'), code: style.includes('c') });
+  expect(parseLabel('**a *b*** `c` _d_ __e__')).toEqual([[run('a ', 'b'), run('b', 'bi'), run(' '), run('c', 'c'), run(' '), run('d', 'i'), run(' '), run('e', 'b')]]);
+  expect(parseLabel('2 * 3 * 4 and **open')).toEqual([[run('2 * 3 * 4 and **open')]]);
+  expect(serializeLabel([[run('a ', 'b'), run('b')]])).toBe('**a** b');
+  expect(serializeLabel([[run('a', 'b')], [run('b', 'b')]])).toBe('**a**\n**b**');
+  expect(encodeLabelText('***x***')).toEqual({ text: '***x***', markdown: true });
+  expect(plainLabel('**a**\n`b` c')).toBe('a b c');
+  // Every sequence of three styled words reads back as it was written.
+  const styles = ['', 'b', 'i', 'bi', 'c'];
+  for (const x of styles) for (const y of styles) for (const z of styles) for (const gap of [' ', '']) {
+    if (!gap && (x === y || y === z)) continue;
+    const runs = [run('one', x), ...(gap ? [run(gap)] : []), run('two', y), ...(gap ? [run(gap)] : []), run('three', z)];
+    const text = serializeLabel([runs]);
+    // Mid-word overlaps cannot be nested in Markdown: bold wins there.
+    if (!gap && /bi,(b|i)|(b|i),bi/.test([x, y, z].join())) { expect(text).not.toMatch(/\*{4}/); continue; }
+    const letters = line => line.flatMap(r => [...r.text].filter(c => c !== ' ').map(c => `${c}${r.bold ? 'b' : ''}${r.italic ? 'i' : ''}${r.code ? 'c' : ''}`));
+    expect([text, letters(parseLabel(text)[0])]).toEqual([text, letters(runs)]);
+  }
+});
+
+test('nodes are inserted on edges and duplicated with their look', async () => {
+  const insert = source => run(source, { type: 'insertNodeOnEdge', id: 'L_A_B_0', label: 'Mid' });
+  expect(insert('flowchart TD\n  A -->|x| B[End] --> C')).toBe('flowchart TD\n  A -->|x| N1[Mid] --> B[End] --> C');
+  expect(insert('flowchart TD\n  A -.-> B')).toBe('flowchart TD\n  A -.-> N1[Mid] -.-> B');
+  const linked = insert('flowchart TD\n  A --> B --> C\n  linkStyle 0,1 stroke:red');
+  expect(linked).toBe('flowchart TD\n  A --> N1[Mid] --> B --> C\n  linkStyle 0,2 stroke:red');
+  expect(() => insert('flowchart TD\n  A & D --> B')).toThrow('multi-node-edge');
+  const source = 'flowchart TD\n  R --> A{"Same?"}:::hot\n  classDef hot fill:#f00\n  style A stroke:#000';
+  const copy = applyOperation(source, { type: 'duplicateNode', id: 'A' });
+  expect(copy.text).toBe('flowchart TD\n  R --> A{"Same?"}:::hot\n  R --> N1{"Same?"}:::hot\n  classDef hot fill:#f00\n  style A stroke:#000\n  style N1 stroke:#000');
+  expect(copy.selection).toEqual({ kind: 'node', id: 'N1' });
+  expect(run('flowchart TD\n  A', { type: 'duplicateNode', id: 'A' })).toBe('flowchart TD\n  A\n  N1[A]');
+  const across = run('flowchart TD\n  subgraph S\n    A(x)\n  end\n  R --> A\n  style A fill:#fff', { type: 'duplicateNode', id: 'A' });
+  for (const out of [linked, copy.text, across]) await valid(out);
+  expect((await mermaidModel(across)).vertices.has('N1')).toBe(true);
+});
+
+test('several operations become one minimal edit', async () => {
+  const source = 'flowchart TD\n  %% keep\n  A --> B --> C\n  C --> D';
+  const result = applyOperations(source, [{ type: 'deleteNode', id: 'B' }, { type: 'deleteNode', id: 'C' }]);
+  expect(result.edits).toHaveLength(1);
+  expect(applyEdits(source, result.edits)).toBe(result.text);
+  expect(result.text.startsWith('flowchart TD\n  %% keep\n')).toBe(true);
+  expect([...(await valid(result.text)).nodes.keys()].sort()).toEqual(['A', 'D']);
+  expect(applyOperations(source, []).edits).toEqual([]);
 });

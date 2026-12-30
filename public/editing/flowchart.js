@@ -10,6 +10,8 @@
  * l'id dichiarato con la sintassi `A e1@--> B`.
  */
 
+import { decodeLabelText } from './label.js';
+
 export class EditError extends Error {
   constructor(code, details = {}) {
     super(code);
@@ -484,12 +486,12 @@ export function parseFlowchart(text) {
   return model;
 }
 
-/** Testo della label così come appare, senza virgolette, backtick ed entità `#quot;`. */
+/** Testo modificabile della label: a capo veri e Markdown, senza virgolette ed entità `#quot;`. */
 export function decodeLabel(text, range) {
   let value = text.slice(range.contentStart, range.contentEnd);
   if (range.quoted) value = value.slice(1, -1);
   if (range.markdown) value = value.slice(1, -1);
-  return value.replaceAll('#quot;', '"');
+  return decodeLabelText(value);
 }
 
 /** Ultima definizione con testo e forma: è quella che Mermaid mostra. */

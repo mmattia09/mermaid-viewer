@@ -66,3 +66,12 @@ test('raster exports respect canvas limits including very large diagrams', async
   expect(() => rasterDimensions(0, 20)).toThrow();
   expect(() => rasterDimensions(NaN, 20)).toThrow();
 });
+
+test('inline code never breaks the diagram and only becomes a tag in flowcharts', async () => {
+  const source = 'flowchart TD\n A["use `npm` now"] --> B["**b** and `c`"] --> C["`d` e `f`"] --> D[run `x`]';
+  const prepared = prepareMarkdown(source);
+  expect(prepared).toBe('flowchart TD\n A["use <code>npm</code> now"] --> B["`**b** and <code>c</code>`"] --> C["<code>d</code> e <code>f</code>"] --> D["run <code>x</code>"]');
+  expect((await renderAsync(prepared, {})).svg).toContain('npm');
+  const sequence = 'sequenceDiagram\n A->>B: call(`x`) with "use `y` now"';
+  expect(prepareMarkdown(sequence)).toBe(sequence);
+});

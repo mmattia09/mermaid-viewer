@@ -18,6 +18,11 @@ export const ICONS = {
   help: '<circle cx="12" cy="12" r="9"></circle><path d="M9.5 9.5a2.5 2.5 0 0 1 4.8 1c0 1.7-2.3 2-2.3 3.5"></path><path d="M12 17h.01"></path>',
   add: '<rect x="4" y="6" width="16" height="12" rx="2"></rect><path d="M12 9v6M9 12h6"></path>',
   info: '<circle cx="12" cy="12" r="9"></circle><path d="M12 11v6M12 7.5h.01"></path>',
+  bold: '<path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z" stroke-width="2.2"></path>',
+  italic: '<path d="M10 5h8M6 19h8M14 5l-4 14"></path>',
+  code: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5"></path>',
+  newline: '<path d="M20 5v6a3 3 0 0 1-3 3H5"></path><path d="m9 10-4 4 4 4"></path>',
+  duplicate: '<rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path>',
   close: '<path d="M6 6l12 12M18 6 6 18"></path>',
 };
 
@@ -141,19 +146,25 @@ export function colorItems() {
   ];
 }
 
+export const modifierKey = () => (/Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '') ? '⌘' : 'Ctrl');
+
 /** Scorciatoie mostrate nel pannello di aiuto. */
 export function helpRows() {
-  const mod = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '') ? '⌘' : 'Ctrl';
+  const mod = modifierKey();
   return [
     [t('help_select'), t('help_click')],
     [t('help_rename'), `F2 · ${t('help_doubleClick')}`],
+    [t('format_newline'), `⇧ ${t('help_enter')}`],
+    [t('help_format'), `${mod} B · ${mod} I · ${mod} E`],
     [t('help_child'), 'Tab'],
     [t('help_parent'), '⇧ Tab'],
     [t('help_sibling'), t('help_enter')],
     [t('help_navigate'), '← ↑ → ↓'],
     [t('help_delete'), `${t('help_del')} · ⌫`],
+    [t('duplicateNode'), `${mod} D`],
     [t('help_connect'), t('help_drag')],
     [t('help_connectTwo'), `⇧ + ${t('help_click')}`],
+    [t('help_selectAll'), `${mod} A`],
     [t('help_undo'), `${mod} Z · ${mod} ⇧ Z`],
     [t('help_mode'), 'E'],
     [t('help_toggle'), '?'],

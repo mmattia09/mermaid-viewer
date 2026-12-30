@@ -42,6 +42,11 @@
       const a = svg().getBoundingClientRect(), b = stage.getBoundingClientRect();
       return Math.abs(a.x + a.width / 2 - b.x - b.width / 2) < 1 && Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < 1;
     };
+    // In edit mode the fitted view leaves room for the editing toolbar.
+    const fitted = () => {
+      const a = svg().getBoundingClientRect(), b = stage.getBoundingClientRect(), bar = doc.querySelector('#editBar').getBoundingClientRect();
+      return Math.abs(a.x + a.width / 2 - b.x - b.width / 2) < 1 && a.top >= bar.bottom && a.bottom <= b.bottom;
+    };
     assert(doc.body.scrollWidth <= 420, 'Toolbar fits a narrow side panel');
     assert(doc.querySelector('#optionsMenu').contains(doc.querySelector('#engine')) && doc.querySelector('#optionsMenu').contains(doc.querySelector('#responsive')), 'Rendering preferences live in Options');
     for (const width of [320, 420]) {
@@ -84,11 +89,19 @@
     node().dispatchEvent(new win.MouseEvent('dblclick', { bubbles: true }));
     const inline = doc.querySelector('.mv-inline');
     const nodeBox = node().getBoundingClientRect(), inputBox = inline.getBoundingClientRect();
-    assert(inline?.value === 'Next' && Math.abs(inputBox.left + inputBox.width / 2 - nodeBox.left - nodeBox.width / 2) < 2 && inputBox.width <= nodeBox.width + 2, 'Double click renames in place over the node');
-    inline.value = 'Renamed';
+    assert(inline?.textContent === 'Next' && Math.abs(inputBox.left + inputBox.width / 2 - nodeBox.left - nodeBox.width / 2) < 2 && inputBox.width <= Math.max(80, nodeBox.width) + 2, 'Double click renames in place over the node');
+    assert(doc.querySelectorAll('.mv-format [data-format]').length === 3, 'Formatting buttons appear above the label (code only with Mermaid)');
+    const width = inline.offsetWidth, height = inline.offsetHeight;
+    doc.execCommand('insertText', false, 'A label long enough to need more than one line in the node');
+    assert(inline.offsetHeight > height * 1.5 && inline.offsetWidth < width * 4, 'Long labels wrap instead of only growing wider');
+    doc.execCommand('selectAll');
+    doc.execCommand('insertText', false, 'Renamed');
+    inline.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }));
+    inline.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'b', metaKey: true, bubbles: true }));
+    doc.execCommand('insertText', false, 'twice');
     inline.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     const rename = await answer();
-    assert(rename.edits.length === 1 && rename.edits[0].text === 'Renamed' && source.slice(rename.edits[0].start, rename.edits[0].end) === 'Next', 'Rename sends a minimal patch to the host');
+    assert(rename.edits.length === 1 && rename.edits[0].text === '"`Renamed<br>**twice**`"' && source.slice(rename.edits[0].start, rename.edits[0].end) === 'Next', 'Lines and bold text become a minimal Markdown patch');
     await wait(() => svg().textContent.includes('Renamed') && node()?.classList.contains('mv-selected'));
     assert(true, 'The host update re-renders and keeps the selection');
     doc.querySelector('.mv-handle[data-role="child"]').dispatchEvent(new win.PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }));
@@ -96,7 +109,7 @@
     const child = await answer();
     assert(child.edits.some(e => /B --> N1\[/.test(e.text)), 'A + handle adds a connected node');
     await wait(() => doc.querySelector('.mv-inline') && svg().querySelector('.pele-node[data-id="N1"]'));
-    assert(doc.querySelector('.mv-inline').value === doc.querySelector('.mv-inline').value && svg().querySelector('.pele-node[data-id="N1"]').classList.contains('mv-selected'), 'The new node is selected and opens for renaming');
+    assert(svg().querySelector('.pele-node[data-id="N1"]').classList.contains('mv-selected'), 'The new node is selected and opens for renaming');
     doc.querySelector('.mv-inline').dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     const selected = () => svg().querySelector('.mv-selected')?.getAttribute('data-id');
     for (const key of ['ArrowUp', 'ArrowLeft']) doc.body.dispatchEvent(new win.KeyboardEvent('keydown', { key, bubbles: true }));
@@ -124,11 +137,11 @@
     await wait(() => stage.clientWidth === 540 && centered());
     assert(svg() === fixedSVG, 'Fixed-mode resize centers without rendering again');
     doc.querySelector('#responsive').click();
-    await wait(() => svg() !== fixedSVG && centered());
-    assert(true, 'Enabling responsive recenters the diagram');
+    await wait(() => svg() !== fixedSVG && fitted());
+    assert(true, 'Enabling responsive fits the diagram below the editing toolbar');
     const responsiveSVG = svg();
     frame.style.height = '600px';
-    await wait(() => stage.clientHeight === 600 - doc.querySelector(".bar").offsetHeight && centered());
+    await wait(() => stage.clientHeight === 600 - doc.querySelector(".bar").offsetHeight && fitted());
     assert(svg() === responsiveSVG, 'Height-only resize does not rebuild the diagram');
     doc.querySelector('[data-zoom="in"]').click();
     const zoom = doc.querySelector('#zoomLabel').textContent;
